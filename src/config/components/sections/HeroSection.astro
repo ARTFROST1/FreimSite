@@ -75,7 +75,7 @@ const secondaryBtn = light
   id={id}
   class:list={[
     'relative flex items-center overflow-hidden',
-    isCover ? 'min-h-[92vh]' : 'min-h-[88vh]',
+    isCover ? 'min-h-[calc(var(--vh100)*.92)]' : 'min-h-[calc(var(--vh100)*.88)]',
     light && 'text-paper',
   ]}
   data-layout={layout}

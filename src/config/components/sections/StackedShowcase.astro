@@ -72,7 +72,7 @@ const [first, ...rest] = items;
     {
       first && (
         <div class="stack-card mb-6" style="top: var(--hdr-h, 5rem);">
-          <div class="relative flex h-full min-h-[80vh] items-end overflow-hidden rounded-2xl border border-line">
+          <div class="relative flex h-full min-h-[calc(var(--vh100)*.80)] items-end overflow-hidden rounded-2xl border border-line">
             <ContentImage
               src={first.image}
               alt={first.title}
@@ -99,7 +99,7 @@ const [first, ...rest] = items;
           {
             rest.map((item, i) => (
               <div class="stack-card mb-6" style={`top: calc(var(--hdr-h, 5rem) + ${i + 1}rem);`}>
-                <div class="relative flex h-full min-h-[80vh] items-end overflow-hidden rounded-2xl border border-line">
+                <div class="relative flex h-full min-h-[calc(var(--vh100)*.80)] items-end overflow-hidden rounded-2xl border border-line">
                   <ContentImage
                     src={item.image}
                     alt={item.title}
@@ -129,7 +129,7 @@ const [first, ...rest] = items;
           {
             rest.map((item, i) => (
               <div class="stack-card mb-6" style={`top: calc(var(--hdr-h, 5rem) + ${i + 1}rem);`}>
-                <div class="relative flex h-full min-h-[80vh] items-end overflow-hidden rounded-2xl border border-line">
+                <div class="relative flex h-full min-h-[calc(var(--vh100)*.80)] items-end overflow-hidden rounded-2xl border border-line">
                   <ContentImage
                     src={item.image}
                     alt={item.title}

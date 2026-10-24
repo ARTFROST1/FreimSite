@@ -76,3 +76,23 @@ interface ToastApi {
   info(message: string, duration?: number): string;
   dismissAll(): void;
 }
+
+/**
+ * WebMCP, декларативный API (Chrome 150+, Lighthouse Agentic Browsing):
+ * https://developer.chrome.com/docs/ai/webmcp/declarative-api — превращает
+ * <form> в инструмент, который ИИ-агент вызывает без эмуляции кликов.
+ * Astro этих атрибутов не знает — дополняем HTML-типы.
+ */
+declare namespace astroHTML.JSX {
+  interface FormHTMLAttributes {
+    toolname?: string;
+    tooldescription?: string;
+    toolautosubmit?: boolean;
+  }
+  interface InputHTMLAttributes {
+    toolparamdescription?: string;
+  }
+  interface TextareaHTMLAttributes {
+    toolparamdescription?: string;
+  }
+}

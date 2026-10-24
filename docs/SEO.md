@@ -94,6 +94,8 @@ localBusinessSchema(
   privacy/terms `0.3`. Служебные роуты (`/api/`, `/admin`, `/404`) исключены `filter`.
 - **robots.txt** — `public/robots.txt`. Обновите строку `Sitemap:` на реальный
   домен (должна совпадать с `site`).
+- **ИИ-агенты** — `/llms.txt`, `/llms-full.txt`, явный список ИИ-ботов в `robots.txt`,
+  `max-snippet:-1`, WebMCP на форме: [recipes/ai-visibility.md](recipes/ai-visibility.md).
 - **RSS** — `src/pages/rss.xml.ts`, ссылка на фид проставлена в `<head>` BaseLayout.
 
 ---
@@ -160,6 +162,7 @@ echo "INDEXNOW_KEY=$KEY" >> .env   # и в окружение (CI-secret на п
 - [ ] OG-картинки 1200×630 в `public/og/`.
 - [ ] JSON-LD проверен в validator.schema.org и Rich Results Test.
 - [ ] `aggregateRating` только при реальных отзывах (`RATING.count > 0`).
+- [ ] `/llms.txt` и ИИ-боты в robots.txt: [recipes/ai-visibility.md](recipes/ai-visibility.md) (чек-лист в конце).
 - [ ] Sitemap открывается, отправлен в Яндекс.Вебмастер и Google Search Console.
 - [ ] IndexNow-ключ сгенерирован и подключён (при необходимости).
 - [ ] Метрика подключена, цели проверены.

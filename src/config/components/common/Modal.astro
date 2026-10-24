@@ -178,7 +178,7 @@ const titleId = title ? `${id}-title` : undefined;
     inset: 0;
     margin: auto;
     width: min(calc(100% - 2rem), var(--modal-max, 32rem));
-    max-height: min(calc(100dvh - 2rem), 44rem);
+    max-height: min(calc(var(--vh100) - 2rem), 44rem);
     padding: 0; /* панель занимает диалог целиком → target===dialog значит backdrop */
     border: 1px solid var(--color-line);
     border-radius: var(--radius-lg);

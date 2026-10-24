@@ -187,7 +187,7 @@ const toc = Object.entries(sections);
       position: sticky;
       /* Шапка сайта перекрывает верх вьюпорта — держим зазор под неё. */
       top: 96px;
-      max-height: calc(100vh - 128px);
+      max-height: calc(var(--vh100) - 128px);
       overflow-y: auto;
     }
   }

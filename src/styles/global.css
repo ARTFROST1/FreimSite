@@ -31,6 +31,14 @@
      --font-heading  →  font-heading
      --radius-lg     →  rounded-lg
    ========================================================================== */
+:root {
+  /* Стабильная высота экрана. Скрипт в <head> BaseLayout ставит --svh (1% от innerHeight)
+     при загрузке и смене ШИРИНЫ, но не при прокрутке: панели мобильного браузера
+     (Telegram, Яндекс, Chrome) высоту окна двигают, а dvh/svh на них непредсказуемы.
+     НЕ использовать dvh и vh в раскладке — см. docs/recipes/mobile-viewport.md. */
+  --vh100: calc(var(--svh, 1svh) * 100);
+}
+
 @theme {
   /* ── Surfaces & text (light theme defaults) ── */
   --color-paper: #ffffff;   /* page background            → bg-paper   */
@@ -245,7 +253,7 @@
    (StepsSection.astro/SituationsSection.astro). */
 .stack-card {
   position: sticky;
-  min-height: 80vh;
+  min-height: calc(var(--vh100)*.80);
 }
 
 /* Mobile sticky CTA bar. Visible by default (no-JS / no-hero-found fallback —

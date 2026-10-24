@@ -24,7 +24,9 @@
 | [metrika-oauth-client-instruction.txt](metrika-oauth-client-instruction.txt) | Готовый текст КЛИЕНТУ: как выпустить OAuth-токен для офлайн-конверсий в своём аккаунте | 📨 отправляется как есть (.txt намеренно — разметка в мессенджерах ломается) |
 | [webmaster-gsc-guide.md](webmaster-gsc-guide.md) | Регистрация сайта в Яндекс.Вебмастере и GSC: пошагово, проверки, отчёты | 📖 инструкция |
 | [structured-data-guide.md](structured-data-guide.md) | Структурированная разметка: что размечаем, правила 2026, валидация | 📖 инструкция к lib/schema.ts |
+| [ai-visibility.md](ai-visibility.md) | **Видимость для ИИ-агентов**: `/llms.txt` + `/llms-full.txt` из данных сайта, ИИ-боты в robots, `max-snippet`, WebMCP на форме, правила (согласие ПД, ловушка спама), координаты в одном месте | ✅ lib/llms.ts, llms-data.ts, pages/llms*.txt.ts, robots.txt, BaseLayout, LeadForm |
 | [external-widgets.md](external-widgets.md) | Сторонние виджеты (бронирование и т.п.): загрузка, рескин, конверсии | 📖 рецепт |
+| [widget-facade.md](widget-facade.md) | Фасад для виджета: снимок на месте, бесшовная подмена, клик не теряется | 📖 рецепт |
 | [catalog-seo.md](catalog-seo.md) | Каталог с programmatic SEO: 3 уровня страниц, Product/ItemList schema | ⚙️ schema-билдеры + рецепт |
 | [product-feeds.md](product-feeds.md) | Товарные фиды YML + Google Merchant XML: каналы, канон о ценах, таксономия, грабли | ✅ yml.xml + google-merchant.xml, feeds.ts/price.ts/catalog-taxonomy.ts + рецепт |
 | [photo-archive.md](photo-archive.md) | Фотоархив клиента → каталог: pHash-дедуп, слои image/slider/gallery, сортировщик /sortirovka/, генерация обложек | ✅ media-конвейер (scripts/media.config.mjs + media:*) |
@@ -33,6 +35,7 @@
 | [ui-components.md](ui-components.md) | UI-примитивы: Modal, Toast, Tabs, Carousel, VideoEmbed, BeforeAfter, Tooltip, Dropdown, Pagination — справочник, SPA-паттерны (делегирование, портал в body, scroll-lock), атрибуция источников | ✅ common/Modal, Toast; ui/Tabs, Carousel, VideoEmbed, BeforeAfter, Tooltip, Dropdown, Pagination; lib/positioning, video-embed, pagination |
 | [scroll-scenes.md](scroll-scenes.md) | Пин-сцена со скрабом по кадрам: раскадровка, обратимость, бюджет загрузки | ✅ ScrollScene + frames-from-video.mjs |
 | [anchor-navigation.md](anchor-navigation.md) | **Якорная навигация: как делать правильно** — готовая пара модулей, контракт, 12 правил с ценой нарушения, приёмочный стенд | ✅ scroll-to.ts + anchor-nav.ts + audit:anchors |
+| [mobile-viewport.md](mobile-viewport.md) | **Рывки при смене направления скролла на телефоне**: почему `vh/dvh/svh` в раскладке запрещены, стабильная высота `--vh100`, нативный скролл на ≤1023px, cookie-баннер как оверлей | ✅ `--vh100` + скрипт в `<head>` + страж-тест `viewport-units.test.ts` |
 | [scroll-pitfalls.md](scroll-pitfalls.md) | Грабли скролла: восстановление позиции по ориентиру, ScrollTrigger vs sticky, smooth-scroll, window-слушатели на пер-страничном DOM | 📖 знания (пригождаются при GSAP ScrollTrigger/history-скролле) |
 | [images-assets.md](images-assets.md) | Изображения **сверх базы**: LQIP, детали пережатия, уровни lazy, OG (система целиком — [IMAGES.md](../IMAGES.md)) | ⚙️ optimize-images.mjs + рецепт |
 | [admin-panel.md](admin-panel.md) | Админ-панель: деплой-кнопка, метрики, логи, трафик | 📖 рецепт |

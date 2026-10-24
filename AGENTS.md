@@ -57,6 +57,11 @@
   `docs/recipes/gotchas.md`). Страж — `markdown-sanitizer.test.ts`.
   Изоляцию блога (`mdx({ extendMarkdownConfig: false })`) не снимать: rehype
   работает по HAST и MDX/JSX не нейтрализует.
+- **В раскладке нельзя `vh`/`dvh`/`lvh`/`svh`** — только `var(--vh100)` /
+  `var(--svh, 1svh)`: панели мобильных браузеров двигают высоту окна, и страница
+  рывками перестраивается при смене направления скролла. Пин/скролл-сцены — только
+  ≥1024px, на телефоне нативная прокрутка. Страж — `viewport-units.test.ts`,
+  разбор — `docs/recipes/mobile-viewport.md`.
 - **Один eager LCP-кандидат на страницу**; всё остальное lazy
   (`docs/PERFORMANCE.md` §8).
 - **`data/` (лиды, PII) не коммитить** — в `.gitignore` не просто так.

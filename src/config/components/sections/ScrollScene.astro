@@ -9,8 +9,8 @@
  * БЕЗ ЗАВИСИМОСТЕЙ. Пин — `position: sticky`, инерция — rAF-lerp. GSAP тут
  * не нужен и сознательно не подключён: ScrollTrigger ради пина приносит
  * pin-spacer, refresh-цикл и обязательный реинит на смене брейкпоинта. У
- * sticky высота считается в `svh` — окно меняют, CSS пересчитывает сам,
- * JS об этом знать не обязан.
+ * sticky высота считается от `--vh100` (стабильная высота экрана, см.
+ * docs/recipes/mobile-viewport.md): панели мобильного браузера её не двигают.
  *
  * ТРИ ПРАВИЛА, из-за нарушения которых сцену переделывали:
  *   1. Такты равны и стыкуются без нахлёста → в любой точке прокрутки
@@ -177,16 +177,16 @@ const config = JSON.stringify({
   .scene-spacer {
     /* один экран под залипший слой + такты прокрутки; всё в svh, поэтому
        ресайз и поворот устройства пересчитывает CSS, а не JS */
-    height: calc(100svh + var(--beats) * var(--beat-vh) * 1svh);
+    height: calc(var(--vh100) + var(--beats) * var(--beat-vh) * var(--svh, 1svh));
   }
   .scene-sticky {
     position: sticky;
     top: var(--scene-top, 0px);
-    height: calc(100svh - var(--scene-top, 0px));
+    height: calc(var(--vh100) - var(--scene-top, 0px));
     display: flex;
     flex-direction: column;
     justify-content: center;
-    gap: clamp(20px, 3.6svh, 46px);
+    gap: clamp(20px, calc(var(--svh, 1svh) * 3.6), 46px);
     overflow: hidden;
   }
 
@@ -195,7 +195,7 @@ const config = JSON.stringify({
      иначе центрирование даст обрез. */
   .scene-media {
     position: relative;
-    width: min(var(--media-w), calc((100svh - var(--scene-top, 0px) - var(--scene-reserve, 360px)) * 1.7778));
+    width: min(var(--media-w), calc((var(--vh100) - var(--scene-top, 0px) - var(--scene-reserve, 360px)) * 1.7778));
     margin-inline: auto;
     aspect-ratio: var(--media-aspect);
     /* оверлеи позиционируются в % кадра — их типографика тоже должна
@@ -322,7 +322,7 @@ const config = JSON.stringify({
      схлопнуты в ноль (между лентой и финалом не бывает пустой дыры). */
   @media (max-width: 1023px) {
     .scene-spacer {
-      height: calc(100svh + var(--beats) * var(--beat-vh) * 0.8svh);
+      height: calc(var(--vh100) + var(--beats) * var(--beat-vh) * 0.8 * var(--svh, 1svh));
     }
     .scene-media {
       width: 100%;

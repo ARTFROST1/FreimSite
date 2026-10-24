@@ -20,6 +20,7 @@
  *                (used by LeadPopup).
  */
 import LeadAttachments from './LeadAttachments.astro';
+import { SITE } from '../../site';
 
 interface Props {
   /** Analytics label: which surface this form sits on (hero/cta/popup/...). */
@@ -73,6 +74,8 @@ const rowClass =
 <div class="flex w-full max-w-lg flex-col gap-2.5">
   <form
     data-lead-form
+    toolname="submit_lead_request"
+    tooldescription={`Оставить заявку: указать телефон для обратной связи от ${SITE.name}.`}
     data-lead-source={source}
     data-lead-success={success}
     data-lead-draft={earlyContact ? '' : undefined}
@@ -82,7 +85,7 @@ const rowClass =
     class="flex w-full flex-col gap-2.5"
   >
     <div aria-hidden="true" style="position:absolute; left:-9999px; height:0; width:0; overflow:hidden;">
-      <input type="text" name="hp_token" tabindex="-1" autocomplete="off" />
+      <input type="text" name="hp_token" tabindex="-1" autocomplete="off" toolparamdescription="Служебное поле-ловушка от спама. Всегда оставляй пустым." />
     </div>
     <!-- Attribution (filled client-side by lead-form.ts; harmless if empty) -->
     <input type="hidden" name="utm_source" value="" />
@@ -102,6 +105,7 @@ const rowClass =
         id={phoneId}
         type="tel"
         name="phone"
+        toolparamdescription="Телефон пользователя в любом формате, например +7 900 000-00-00."
         required
         inputmode="tel"
         autocomplete="tel"
@@ -131,6 +135,7 @@ const rowClass =
       <input
         type="checkbox"
         name="consent"
+        toolparamdescription="true только если пользователь сам, лично подтвердил согласие на обработку персональных данных. Агент не вправе ставить это значение самостоятельно."
         required
         class="lead-consent-box mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
       />

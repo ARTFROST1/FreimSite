@@ -16,4 +16,154 @@ Disallow: /api/
 Disallow: /sortirovka/
 Clean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&gclid&etext&openstat /
 
+# ============================================================================
+#  ИИ-КРАУЛЕРЫ — РАЗРЕШЕНЫ СОЗНАТЕЛЬНО
+#  Каждый агент перечислен ОТДЕЛЬНОЙ секцией, а не покрыт `*`: многие читают
+#  только своё правило, а при его отсутствии применяют собственные умолчания.
+#  По той же причине служебные Disallow повторены в каждой секции — своя секция
+#  бота отменяет правила из `*`. Закрыть сайт от ассистентов = потерять клиентов,
+#  которые теперь спрашивают у ChatGPT/Алисы/Perplexity. Если заказчик против —
+#  удалите блок целиком. Рецепт: docs/recipes/ai-visibility.md
+#  Выжимка для них: /llms.txt и /llms-full.txt (генерируются на сборке).
+# ============================================================================
+
+# OpenAI (поиск ChatGPT, переходы по ссылке, обучение)
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: ChatGPT-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: GPTBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Anthropic (Claude)
+User-agent: ClaudeBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Claude-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: anthropic-ai
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Perplexity
+User-agent: PerplexityBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Perplexity-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Google (Gemini; на обычную выдачу и Googlebot не влияет)
+User-agent: Google-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Apple (Siri, Spotlight, Apple Intelligence)
+User-agent: Applebot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Applebot-Extended
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Яндекс (Алиса, нейро-ответы, YandexGPT)
+User-agent: YandexAdditional
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: YandexAdditionalBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+# Прочие ассистенты и индексы
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: meta-externalagent
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Amazonbot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: MistralAI-User
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: cohere-ai
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: YouBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: Bytespider
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
+User-agent: CCBot
+Allow: /
+Disallow: /admin
+Disallow: /api/
+Disallow: /sortirovka/
+
 Sitemap: https://example.com/sitemap-index.xml

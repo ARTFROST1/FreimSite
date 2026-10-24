@@ -114,6 +114,8 @@ const METRIKA_CONSENT_GATE = /^(1|true)$/i.test(
   String(import.meta.env.PUBLIC_METRIKA_CONSENT_GATE ?? '').trim(),
 );
 const METRIKA_PRECONNECT_HOST = 'mc.yandex.ru';
+
+const ROBOTS_INDEX = 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1';
 ---
 
 <!doctype html>
@@ -129,6 +131,20 @@ const METRIKA_PRECONNECT_HOST = 'mc.yandex.ru';
     {keywords && <meta name="keywords" content={keywords} />}
     <link rel="canonical" href={canonicalUrl} />
     {noindex && <meta name="robots" content="noindex, nofollow" />}
+    {
+      /* Индексируемые страницы: явные max-* директивы. Без них Google сам решает длину
+         сниппета и размер превью и для не-новостных сайтов картинку в выдаче не
+         показывает; max-snippet:-1 снимает лимит цитаты — от этого зависит, сколько
+         текста процитирует ИИ-ответ. Дублируется для googlebot/bingbot: бот читает
+         СВОЁ именное правило, а общее игнорирует. */
+      !noindex && (
+        <>
+          <meta name="robots" content={ROBOTS_INDEX} />
+          <meta name="googlebot" content={ROBOTS_INDEX} />
+          <meta name="bingbot" content={ROBOTS_INDEX} />
+        </>
+      )
+    }
     {YANDEX_VERIFICATION && <meta name="yandex-verification" content={YANDEX_VERIFICATION} />}
     {GOOGLE_VERIFICATION && <meta name="google-site-verification" content={GOOGLE_VERIFICATION} />}
 
@@ -167,6 +183,10 @@ const METRIKA_PRECONNECT_HOST = 'mc.yandex.ru';
     <!-- hreflang (single-locale default) -->
     <link rel="alternate" hreflang={SITE.lang} href={currentUrl} />
     <link rel="alternate" hreflang="x-default" href={currentUrl} />
+
+    <!-- Выжимка сайта чистым Markdown для ИИ-агентов (lib/llms.ts): ссылка нужна тем, кто
+         пришёл на страницу напрямую и robots.txt не читал. -->
+    <link rel="alternate" type="text/markdown" href={absoluteUrl('/llms.txt')} title={`${SITE.name} — описание для ИИ-агентов`} />
 
     <!-- RSS -->
     <link rel="alternate" type="application/rss+xml" title={`${SITE.name} — Блог`} href="/rss.xml" />
@@ -216,6 +236,18 @@ const METRIKA_PRECONNECT_HOST = 'mc.yandex.ru';
     }
 
     <ClientRouter />
+    <!-- Стабильная высота экрана (--svh → --vh100 в global.css). Пересчёт только при смене
+         ШИРИНЫ; высоту, которую двигают панели браузера, игнорируем. docs/recipes/mobile-viewport.md -->
+    <script is:inline>
+      (function () {
+        var w = 0;
+        function set() { document.documentElement.style.setProperty('--svh', (window.innerHeight / 100) + 'px'); }
+        function init() { w = window.innerWidth; set(); }
+        init();
+        window.addEventListener('resize', function () { if (window.innerWidth !== w) init(); });
+        document.addEventListener('astro:after-swap', set);
+      })();
+    </script>
 
     <!-- Восстановление позиции прокрутки — по ОРИЕНТИРУ, не по пикселю.
          Высота длинной страницы не постоянна (ленивый пин сцены, оценки

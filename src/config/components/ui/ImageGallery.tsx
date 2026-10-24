@@ -97,7 +97,7 @@ export default function ImageGallery({ images }: { images: GalleryImage[] }) {
           <img
             src={images[open].full ?? images[open].src}
             alt={images[open].alt ?? ''}
-            className="max-h-[85vh] max-w-full rounded-lg object-contain"
+            className="max-h-[calc(var(--vh100)*.85)] max-w-full rounded-lg object-contain"
             onClick={(e) => e.stopPropagation()}
           />
           <button

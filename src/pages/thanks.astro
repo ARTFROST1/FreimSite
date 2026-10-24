@@ -29,7 +29,7 @@ const PAGE = (await getEntry('pages', 'main'))!.data.thanks;
   noindex
 >
   <main class="section" data-thankyou>
-    <div class="container-page flex min-h-[55vh] flex-col items-center justify-center text-center">
+    <div class="container-page flex min-h-[calc(var(--vh100)*.55)] flex-col items-center justify-center text-center">
       <span aria-hidden="true" class="text-6xl leading-none text-success">✓</span>
       <h1 class="mt-6 text-3xl font-bold md:text-4xl" data-cms="pages::thanks.heading.title">{PAGE.heading.title}</h1>
       <p class="mt-4 max-w-md text-muted">
