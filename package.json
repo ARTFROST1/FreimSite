@@ -18,7 +18,7 @@
     "lint": "astro check",
     "typecheck": "astro check",
     "test": "npm run build && vitest run && npm run test:smoke && npm run test:delivery",
-    "test:delivery": "python3 -m unittest discover -s modules/lead-delivery/tests -v && node --test modules/lead-delivery/tests/*.test.mjs",
+    "test:delivery": "python3 -m unittest discover -s modules/lead-delivery/tests -v && node --test modules/lead-delivery/tests/*.test.mjs && npm run audit:lead-system",
     "test:smoke": "node scripts/smoke.mjs",
     "audit:anchors": "node scripts/anchor-audit.mjs",
     "assets:orphans": "node scripts/find-orphan-assets.mjs",
@@ -28,7 +28,8 @@
     "media:sorter": "node scripts/build-sorter-data.mjs",
     "media:review": "node scripts/build-review-sheets.mjs",
     "media:covers": "node scripts/queue-covers.mjs",
-    "media:covers-import": "node scripts/import-covers.mjs"
+    "media:covers-import": "node scripts/import-covers.mjs",
+    "audit:lead-system": "python3 modules/lead-delivery/verify.py --profile lead-system.profile.json"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.2.1",

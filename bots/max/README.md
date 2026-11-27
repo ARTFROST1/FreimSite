@@ -123,10 +123,7 @@ chat_configured, счётчики received/sent/failed/callbacks, last_error.
 Цели Метрики (`client_id` из текста карточки): `lead_qualified`,
 `lead_target`, `lead_rejected` + `lead_flushed` при доставке
 flushed-карточки. Все четыре завести в счётчике как «JavaScript-событие».
-Пустые `METRIKA_*` → отправка тихо пропускается. Квал-кнопки при заданном
-`METRIKA_OAUTH_TOKEN` идут через Offline Conversions API (окно привязки
-21 день), иначе — фолбэк на Measurement Protocol (12 часов);
-`lead_flushed` всегда через MP.
+Обработка статусов принадлежит [общему контракту](../../modules/lead-delivery/README.md). Все серверные цели идут через постоянную офлайн-очередь. Отсутствие OAuth не переключает их на MP. Профиль уведомлений и ограничения указаны в `lead-system.profile.json`.
 
 ## 🚀 Деплой
 

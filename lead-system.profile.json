@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "read_only_description": true,
+  "contract_url": "https://github.com/ARTFROST1/FreimSite/blob/main/modules/lead-delivery/README.md",
+  "integration_profile": "legacy-messenger",
+  "role": "template",
+  "vendors": [
+    {
+      "kind": "python-conversions",
+      "directory": "bots/telegram"
+    },
+    {
+      "kind": "python-conversions",
+      "directory": "bots/max"
+    }
+  ],
+  "adapter_files": [
+    "bots/telegram/bot.py",
+    "bots/max/bot.py",
+    "src/lib/lead-server/leads.ts",
+    "server/lead-flusher.mjs"
+  ],
+  "health_source": [
+    "bots/telegram/bot.py",
+    "bots/max/bot.py"
+  ],
+  "known_gaps": [
+    "legacy-notify-ack-before-durable-receiver",
+    "legacy-notification-retry-age-reset",
+    "legacy-notification-backlog-not-in-health"
+  ],
+  "notes": "Optional example routes are dormant. New notification integrations use python-receiver, not the legacy /notify adapters."
+}
