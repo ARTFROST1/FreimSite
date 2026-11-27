@@ -37,12 +37,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import {dataDirectory} from '../../../modules/lead-delivery/storage.mjs';
 import { randomUUID } from 'node:crypto';
 import { SITE } from '../../config/site';
 import { MAX_FILES, MAX_FILE_SIZE } from '../lead-attachments';
 
 // ── Конфиг ──────────────────────────────────────────────────────────────────
-export const DATA_DIR = process.env.LEAD_DATA_DIR || path.resolve('data');
+export const DATA_DIR = dataDirectory();
 const DRAFTS_DIR = path.join(DATA_DIR, 'drafts');
 const SENT_DIR = path.join(DRAFTS_DIR, 'sent');
 const FAILED_DIR = path.join(DRAFTS_DIR, 'failed');

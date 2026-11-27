@@ -1,5 +1,5 @@
 /** Offline manager qualifications. MP is never a fallback. Host persists intent first. */
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 export class OfflineFailure extends Error {
   constructor(kind, message) { super(message); this.kind = kind; }
 }

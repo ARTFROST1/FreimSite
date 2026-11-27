@@ -64,18 +64,18 @@ def verify(profile_path):
             py, node = local(vendor['python_dir']), local(vendor['node_dir'])
             pairs = [(name, py / target) for name, target in
                      [('delivery.py', 'lead_delivery.py'), ('manage.py', 'manage_delivery.py'),
-                      ('conversions.py', 'metrika_conversions.py')]]
-            pairs += [(name, node / name) for name in ['client.mjs', 'source.mjs']]
+                      ('conversions.py', 'metrika_conversions.py'), ('storage.py','lead_storage.py')]]
+            pairs += [(name, node / name) for name in ['client.mjs', 'source.mjs','storage.mjs','storage.d.mts']]
             bundle([py, node], 'delivery-version.json', pairs)
         elif kind == 'python-conversions':
             directory = local(vendor['directory'])
-            bundle([directory], 'conversion-version.json', [('conversions.py', directory / 'metrika_conversions.py')])
+            bundle([directory], 'conversion-version.json', [('conversions.py', directory / 'metrika_conversions.py'),('storage.py',directory/'lead_storage.py')])
         elif kind == 'python-notifications':
             directory=local(vendor['directory'])
-            bundle([directory],'receiver-version.json',[(name,directory/target) for name,target in [('delivery.py','lead_delivery.py'),('manage.py','manage_delivery.py')]])
+            bundle([directory],'receiver-version.json',[(name,directory/target) for name,target in [('delivery.py','lead_delivery.py'),('manage.py','manage_delivery.py'),('storage.py','lead_storage.py')]])
         elif kind == 'node-operations':
             directory=local(vendor['directory'])
-            bundle([directory],'operations-version.json',[(name,directory/name) for name in ['operations.mjs','operations.d.mts','manage-operations.mjs']])
+            bundle([directory],'operations-version.json',[(name,directory/name) for name in ['operations.mjs','operations.d.mts','manage-operations.mjs','storage.mjs','storage.d.mts']])
         elif kind == 'node-conversions':
             directory = local(vendor['directory'])
             bundle([directory], 'conversion-version.json', [(name, directory / name) for name in

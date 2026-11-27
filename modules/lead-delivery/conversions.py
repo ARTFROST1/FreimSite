@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION = '1.2.0'
+VERSION = '1.2.1'
 
 
 def conversion_csv(event):

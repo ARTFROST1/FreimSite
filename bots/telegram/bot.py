@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 from metrika_conversions import ConversionQueue
 from lead_delivery import Queue, Retryable, Permanent
+from lead_storage import data_directory
 import hashlib
 import html
 import json
@@ -132,7 +133,7 @@ NOTIFY_PORT = int(_env("TELEGRAM_NOTIFY_PORT", "NOTIFY_PORT", default="8091"))
 # Общий с сайтом каталог данных: attachments/<lead_id>/N.ext лежат тут,
 # бот на том же хосте и читает файлы напрямую (спека §2.2/§2.3).
 # Тот же каталог, что у сайта: сайт кладёт вложения, бот их читает.
-DATA_DIR = _env("LEAD_DATA_DIR", "DATA_DIR")
+DATA_DIR = data_directory(_env("LEAD_DATA_DIR", "DATA_DIR"))
 
 # ── Яндекс.Метрика (серверные конверсии воронки по статусам лида) ────────────
 # Когда менеджер жмёт статус на карточке (Квал / Целевой / Отказ), бот шлёт

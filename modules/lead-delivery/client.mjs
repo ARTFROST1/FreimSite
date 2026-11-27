@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 const singleton = Symbol.for('lead-delivery.client.v1');
 export function getClient(config) {
   return globalThis[singleton] ??= createClient(config);

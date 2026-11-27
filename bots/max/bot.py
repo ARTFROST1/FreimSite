@@ -41,6 +41,7 @@ from __future__ import annotations
 import asyncio
 from metrika_conversions import ConversionQueue
 from lead_delivery import Queue, Retryable, Permanent
+from lead_storage import data_directory
 import hashlib
 import html
 import json
@@ -135,7 +136,7 @@ NOTIFY_PORT = int(_env("MAX_NOTIFY_PORT", "NOTIFY_PORT", default="8092"))
 # Корень файлового хранилища сайта (= <baseDir>/shared/data). Пути вложений
 # в payload — относительные от него: attachments/<lead_id>/N.ext
 # Тот же каталог, что у сайта: сайт кладёт вложения, бот их читает.
-DATA_DIR = _env("LEAD_DATA_DIR", "DATA_DIR")
+DATA_DIR = data_directory(_env("LEAD_DATA_DIR", "DATA_DIR"))
 
 # ── Яндекс.Метрика (серверные конверсии воронки по кнопкам квалификации) ─────
 # METRIKA_MP_TOKEN: Метрика → Настройки счётчика → Measurement Protocol →

@@ -32,8 +32,9 @@ import {
   writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
+import {dataDirectory} from '../modules/lead-delivery/storage.mjs';
 
-const DATA_DIR = process.env.LEAD_DATA_DIR || path.resolve('data');
+const DATA_DIR = dataDirectory();
 const DRAFTS_DIR = path.join(DATA_DIR, 'drafts');
 const SENT_DIR = path.join(DRAFTS_DIR, 'sent');
 const FAILED_DIR = path.join(DRAFTS_DIR, 'failed');

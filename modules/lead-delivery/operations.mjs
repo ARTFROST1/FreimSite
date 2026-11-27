@@ -2,7 +2,7 @@
 import { mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, readFileSync, readdirSync, unlinkSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 export class DeliveryFailure extends Error {
   constructor(kind, code = kind) { super(code); this.kind = kind; }
 }

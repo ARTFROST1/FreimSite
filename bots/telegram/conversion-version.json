@@ -1,6 +1,7 @@
 {
-  "version": "1.2.0",
+  "version": "1.2.1",
   "files": {
-    "metrika_conversions.py": "9eec547acb811019485b802850b6bfced988c3e4830d35a67c9dda4ca9a970bb"
+    "metrika_conversions.py": "229a02747f14676b79fddc32513139a1964fe8e3a892c378642b91e487f85b79",
+    "lead_storage.py": "5b151fb6c7a4a3866c71fa915d2dacb6ba8d77bfc812af48deae835fa01b7f94"
   }
 }
