@@ -37,7 +37,7 @@ function stubNetwork(downUrls: string[], seen: string[] = []) {
       if (downUrls.some((d) => url.startsWith(d))) {
         throw new Error('connect ECONNREFUSED');
       }
-      return { ok: true, status: 200 } as Response;
+      return Response.json({ok:true,durable:true});
     }),
   );
   return seen;

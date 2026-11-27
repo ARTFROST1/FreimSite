@@ -1,6 +1,6 @@
 # bots/ — боты приёма лидов (Telegram + MAX)
 
-> Источник правил: [общий контракт](../modules/lead-delivery/README.md). Профиль `legacy-messenger` в [lead-system.profile.json](../lead-system.profile.json): конверсии уже канонические, notification-доставка ещё legacy. Этот README описывает локальные порты, запуск и UI, не гарантии доставки.
+> Доставка, retries, receipts и health: [канонический контракт](../modules/lead-delivery/README.md). Профиль `messenger-receiver`: `/notify` возвращает `{ok:true,durable:true,state}` после SQLite commit. Локальные настройки ниже не переопределяют контракт.
 
 Опциональный приёмник лидов для лид-пайплайна v2 стартера: два
 самостоятельных worker-процесса. Каждый поднимает локальный HTTP-приёмник

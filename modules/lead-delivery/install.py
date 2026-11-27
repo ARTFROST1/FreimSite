@@ -9,10 +9,12 @@ p = argparse.ArgumentParser()
 p.add_argument('--python-dir', type=Path)
 p.add_argument('--node-dir', type=Path)
 p.add_argument('--conversion-python-dir', type=Path, action='append', default=[])
+p.add_argument('--receiver-python-dir', type=Path, action='append', default=[])
+p.add_argument('--operations-node-dir', type=Path, action='append', default=[])
 p.add_argument('--conversion-node-dir', type=Path, action='append', default=[])
 a = p.parse_args()
 if bool(a.python_dir) != bool(a.node_dir): p.error('--python-dir and --node-dir must be paired')
-if not (a.python_dir or a.conversion_python_dir or a.conversion_node_dir): p.error('choose at least one destination')
+if not (a.python_dir or a.conversion_python_dir or a.conversion_node_dir or a.receiver_python_dir or a.operations_node_dir): p.error('choose at least one destination')
 source = Path(__file__).resolve().parent
 version = (source / 'VERSION').read_text().strip()
 
@@ -33,3 +35,8 @@ for directory in a.conversion_python_dir:
     install([('conversions.py',directory/'metrika_conversions.py')], [directory], 'conversion-version.json')
 for directory in a.conversion_node_dir:
     install([(name,directory/name) for name in ['conversions.mjs','conversions.d.mts']], [directory], 'conversion-version.json')
+
+for directory in a.receiver_python_dir:
+    install([(name,directory/target) for name,target in [('delivery.py','lead_delivery.py'),('manage.py','manage_delivery.py')]], [directory], 'receiver-version.json')
+for directory in a.operations_node_dir:
+    install([(name,directory/name) for name in ['operations.mjs','operations.d.mts','manage-operations.mjs']], [directory], 'operations-version.json')

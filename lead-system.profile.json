@@ -2,7 +2,7 @@
   "schema_version": 1,
   "read_only_description": true,
   "contract_url": "https://github.com/ARTFROST1/FreimSite/blob/main/modules/lead-delivery/README.md",
-  "integration_profile": "legacy-messenger",
+  "integration_profile": "messenger-receiver",
   "role": "template",
   "vendors": [
     {
@@ -11,6 +11,14 @@
     },
     {
       "kind": "python-conversions",
+      "directory": "bots/max"
+    },
+    {
+      "kind": "python-notifications",
+      "directory": "bots/telegram"
+    },
+    {
+      "kind": "python-notifications",
       "directory": "bots/max"
     }
   ],
@@ -24,10 +32,6 @@
     "bots/telegram/bot.py",
     "bots/max/bot.py"
   ],
-  "known_gaps": [
-    "legacy-notify-ack-before-durable-receiver",
-    "legacy-notification-retry-age-reset",
-    "legacy-notification-backlog-not-in-health"
-  ],
-  "notes": "Optional example routes are dormant. New notification integrations use python-receiver, not the legacy /notify adapters."
+  "known_gaps": [],
+  "notes": "Optional example routes remain dormant. Notification adapters acknowledge durable SQLite receipt and share the canonical worker."
 }

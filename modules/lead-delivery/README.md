@@ -10,24 +10,25 @@
 | --- | --- | --- |
 | Сайт → приёмник | [client.mjs](client.mjs), [source.mjs](source.mjs) | URL, секрет, отображение Lead в payload, startup-import |
 | Доставка сообщения | [delivery.py](delivery.py) | Формат карточки, кнопки, конкретный messenger API |
+| Доставка Node | [operations.mjs](operations.mjs) | Постоянный каталог, конкретный sender, цикл и health |
 | Офлайн-конверсии Python | [conversions.py](conversions.py) | Сопоставление кнопок своим целям, каталог данных, OAuth |
 | Офлайн-конверсии Node | [conversions.mjs](conversions.mjs) | Собственная постоянная очередь, callback и health |
 | Версионирование | [install.py](install.py), [verify.py](verify.py) | Локальный `lead-system.profile.json` и vendor-манифесты |
 
-Общий транспорт конверсий **не означает**, что у каждого сайта уже одинаковая очередь
-уведомлений. Имеются три профиля интеграции:
+Два языка исполнения используют одинаковые правила состояния и подтверждения,
+сохраняя простые локальные хранилища: Python — SQLite, Node — fsync + atomic rename.
+Не требуется отдельный broker, Redis или дополнительный сервис.
 
-- `python-receiver`: файловый handoff сайта + SQLite-приёмник + SQLite-конверсии.
-- `node-native`: общий CSV/HTTP-транспорт конверсий, но host хранит уведомления и
-  квалификацию своей Node-реализацией. Различия фиксируются в локальном профиле.
-- `legacy-messenger`: старые TG/MAX notification-adapters стартера. Конверсии уже
-  используют общее ядро, доставка карточек ещё не переведена на durable receiver.
-  Этот notification-профиль **не является образцом для новых интеграций**.
+- `python-receiver`: handoff сайта + SQLite-приёмник и офлайн-конверсии.
+- `messenger-receiver`: шаблонные TG/MAX адаптеры на том же SQLite-приёмнике;
+  контракт `/notify` совместим с существующими формами и черновиками.
+- `node-native`: `operations.mjs` для уведомлений, общий offline transport,
+  постоянные проектные записи квалификации. Python-процесс не требуется.
 
-Разделы ниже — контракт целевой системы. Фактическую готовность каждого consumer
-указывают его локальный профиль и `known_gaps`; наличие файлов не означает полной миграции.
-Архитектуру форм/черновиков/вложений описывает [рецепт](../../docs/recipes/lead-pipeline.md),
-но правила доставки, конверсий и мониторинга принадлежат этому документу.
+Различаются адаптеры форм/вложений, не правила безопасного повтора. Шаблонный
+multi-step flow сайта (`leads.ts`/flusher) сохраняется; его механизм handoff — отдельный
+адаптер, не `client.mjs`. Рецепт описывает эти проектные особенности.
+Не выдавать совпадение vendor-файлов за проверку всей цепочки форм или атрибуции.
 
 ## Обязательный контракт
 
@@ -69,6 +70,30 @@ JSONL и handoff. `payloadFor` у API и восстановителя долже
 Обновление сохраняет marker. Повреждённый источник — ошибка health, а не пустая очередь.
 Не удалять marker, квитанции или БД ради «исправления» инцидента.
 
+## Node operations
+
+`enqueue(key,payload)` сохраняет задание; `run(key,sender)` сначала устойчиво фиксирует
+claim и `sending`, затем вызывает сеть. Sender возвращает receipt или `DeliveryFailure`:
+`retry` — подтверждённый безопасный отказ, `failed` — постоянный, всё остальное —
+`uncertain`. JSON-файлы и квитанции не удаляются автоматически. Повтор queued остаётся
+queued, только receipt означает sent. Ошибка диска не включает неучтённую прямую отправку.
+
+Exclusive claim-файл защищает от параллельных workers. После аварии оставшийся claim
+**не снимается автоматически**: исход проверяет оператор. Это намеренная граница
+между повтором безопасного отказа и риском дубликата. Для recovery остановить всех
+workers и использовать `manage-operations.mjs --directory <queue>`; затем `--key KEY`
+с `--receipt-file private.json` (реальные chat_id/message_id) либо
+`--retry-confirmed-absent`. Payload CLI не печатает. Нельзя снимать lock ради зелёного health.
+
+Для первой карточки контакта ключ постоянен на весь intent, даже если состав карточки
+меняется: обновление не обходит заблокированную доставку новым ключом. После сохранения
+receipt изменения редактируют известное сообщение. Обычный idempotent edit можно повторять.
+Дополнительные вложения в Python-адаптерах — best effort после основной карточки;
+их отдельная ошибка не вызывает повтор основной карточки. Это не гарантия доставки каждого файла.
+
+Старые `.stale` и ожидающие legacy retry-записи не переотправляются вслепую при миграции:
+они видны в health и требуют сверки. Старые sent-markers продолжают предотвращать replay.
+
 ## Квалификация и Метрика
 
 Все события, отправляемые ботами с сервера, используют **Offline Conversions API**,
@@ -91,8 +116,9 @@ Python: `ConversionQueue.enqueue(source_key, goal, client_id, yclid)` сохра
 
 Node: host использует `offlineCsv`, `uploadOffline`, `OfflineFailure` и
 `createOAuthObserver`, сохраняя своё решение и состояние **до вызова транспорта**.
-Host обязан различать принятый файл и зачёт конверсии. Если у него нет polling
-обработки принятого файла, это явно фиксируется как отличие, а не считается `processed`.
+Host различает принятие файла и обработку: `offlineUploadStatus` проверяет сохранённый ID,
+`findOfflineUpload` ищет потерянную квитанцию по comment без повторного POST.
+`processed` не доказывает привязку к визиту: это проверяется в отчёте Метрики.
 
 OAuth оценивается **только по реальной операции**. Нет минутных idle-проб и вычисленного
 из предположений TTL. `oauth.mode=on_demand`, `status=not_checked` означает отсутствие
@@ -125,7 +151,7 @@ Idle-проверок OAuth или Telegram membership нет. Обычный lo
 работает для команд и кнопок. Локальные cycles не равны внешним тестовым запросам.
 Проверки статуса конкретной принятой загрузки — часть реальной работы.
 
-У native/legacy host пороги и охват health могут отличаться. Эти отличия указываются
+У host пороги и охват health должны явно описываться в профиле. Эти отличия указываются
 в его локальном профиле до миграции; нельзя приписывать ему таблицу Python-профиля.
 Optional heartbeat отправляется только из выполненного цикла и на отдельный secret URL;
 по умолчанию он не требуется. Heartbeat не заменяет анализ очереди.
@@ -141,8 +167,10 @@ stdlib; HTTP офлайн-конверсий использует уже уст�
 python3 modules/lead-delivery/install.py --python-dir path/to/bot --node-dir path/to/server/lead-delivery
 # Только Python-конверсии (флаги повторяемы)
 python3 modules/lead-delivery/install.py --conversion-python-dir bots/telegram --conversion-python-dir bots/max
-# Транспорт для Node host с собственной очередью
-python3 modules/lead-delivery/install.py --conversion-node-dir src/lib/lead-delivery
+# Node host: общая очередь операций и offline transport
+python3 modules/lead-delivery/install.py --conversion-node-dir src/lib/lead-delivery --operations-node-dir src/lib/lead-delivery
+# SQLite receiver для каждого шаблонного messenger adapter
+python3 modules/lead-delivery/install.py --receiver-python-dir bots/telegram --receiver-python-dir bots/max
 ```
 
 Installer обновляет только vendor-файлы и manifest. Перед обновлением проверить diff

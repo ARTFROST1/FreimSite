@@ -28,6 +28,8 @@ from __future__ import annotations
 
 import asyncio
 from metrika_conversions import ConversionQueue
+from lead_delivery import Queue, Retryable, Permanent
+import hashlib
 import html
 import json
 import logging
@@ -39,12 +41,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from aiohttp import ClientSession, ClientTimeout, FormData, web
+from aiohttp import ClientConnectorError, ClientSession, ClientTimeout, FormData, web
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError
+from aiogram.exceptions import TelegramBadRequest, TelegramUnauthorizedError, TelegramForbiddenError, TelegramRetryAfter
 from aiogram.filters import Command, CommandStart
 from aiogram.types import (
     CallbackQuery,
@@ -837,118 +839,10 @@ async def cmd_help(m: Message) -> None:
 
 
 # ─── Очередь недоставленных заявок ───────────────────────────────────────────
-def _outbox_dir() -> Path | None:
-    """Каталог очереди. Без DATA_DIR очередь недоступна — работаем как раньше."""
-    if not DATA_DIR:
-        return None
-    d = Path(DATA_DIR) / "outbox" / "telegram"
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-    except Exception as exc:
-        log.error("Не удалось создать каталог очереди %s: %s", d, exc)
-        return None
-    return d
-
-
-def outbox_put(payload: dict) -> None:
-    """Отложить недоставленную заявку. Имя файла — lead_id, повтор перезапишет."""
-    d = _outbox_dir()
-    lead_id = str(payload.get("lead_id") or "")
-    if d is None or not lead_id:
-        log.error(
-            "Заявка не доставлена и НЕ отложена в очередь (lead_id=%s, DATA_DIR=%r) — "
-            "разбирайте по логам", lead_id, DATA_DIR,
-        )
-        return
-    record = {"queued_at": datetime.now(timezone.utc).isoformat(), "payload": payload}
-    try:
-        tmp = d / f"{lead_id}.json.tmp"
-        tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(d / f"{lead_id}.json")
-        log.warning("Заявка отложена в очередь повторов (lead_id=%s)", lead_id)
-    except Exception as exc:
-        log.error("Не удалось отложить заявку (lead_id=%s): %s", lead_id, exc)
-
-
-def outbox_drop(lead_id: str) -> None:
-    """Убрать из очереди — заявка доставлена."""
-    d = _outbox_dir()
-    if d is None or not lead_id:
-        return
-    try:
-        (d / f"{lead_id}.json").unlink(missing_ok=True)
-    except Exception as exc:
-        log.warning("Не удалось убрать из очереди (lead_id=%s): %s", lead_id, exc)
-
-
-def outbox_pending() -> int:
-    """Сколько заявок ждёт повтора — уходит в /health."""
-    d = _outbox_dir()
-    if d is None:
-        return 0
-    try:
-        return len(list(d.glob("*.json")))
-    except Exception:
-        return 0
-
-
-async def outbox_retry_loop(bot: Bot, chat_id: str) -> None:
-    """Фоновый повтор недоставленных заявок.
-
-    Интервал больше, чем у ретраев внутри доставки: если сеть до Telegram
-    отвалилась, ей нужны минуты, а не секунды. Файл лежит до победы или до
-    OUTBOX_GIVE_UP_HOURS — после этого переименовывается в .stale и остаётся
-    для ручного разбора, чтобы мёртвая заявка не занимала очередь вечно.
-    """
-    while True:
-        await asyncio.sleep(OUTBOX_RETRY_SECONDS)
-        d = _outbox_dir()
-        if d is None:
-            continue
-        try:
-            files = sorted(d.glob("*.json"))
-        except Exception as exc:
-            log.error("Очередь недоступна: %s", exc)
-            continue
-        if not files:
-            continue
-        log.info("Очередь повторов: %d заявок", len(files))
-        for f in files:
-            try:
-                record = json.loads(f.read_text(encoding="utf-8"))
-            except Exception as exc:
-                log.error("Битый файл очереди %s: %s", f.name, exc)
-                continue
-            payload = record.get("payload") or {}
-            lead_id = str(payload.get("lead_id") or "")
-            try:
-                age_h = (
-                    datetime.now(timezone.utc)
-                    - datetime.fromisoformat(str(record.get("queued_at")))
-                ).total_seconds() / 3600
-            except Exception:
-                age_h = 0.0
-            if OUTBOX_GIVE_UP_HOURS > 0 and age_h > OUTBOX_GIVE_UP_HOURS:
-                log.error(
-                    "Заявка в очереди больше %d ч (lead_id=%s) — прекращаю попытки, "
-                    "файл оставлен для ручного разбора",
-                    OUTBOX_GIVE_UP_HOURS, lead_id,
-                )
-                try:
-                    f.rename(f.with_suffix(".stale"))
-                except Exception:
-                    pass
-                continue
-            log.info("Повтор доставки (lead_id=%s, в очереди %.1f ч)", lead_id, age_h)
-            await deliver_to_group(bot, chat_id, payload, [], [], 0)
-
-
 # ─── HTTP-приёмник лидов ─────────────────────────────────────────────────────
 # Реестр доставленных карточек: lead_id → (chat_id, message_id). Нужен для
 # stage='updated' (клиент дожал «Отправить» после авто-флаша — редактируем
-# существующую карточку вместо новой). Живёт в памяти процесса: после
-# рестарта бота дополнение придёт fallback-карточкой «Дополнение к заявке»
-# (см. deliver_to_group) — приемлемо, лид не теряется.
+# существующую карточку вместо новой). Восстанавливается из SQLite receipts после рестарта.
 _lead_cards: dict[str, tuple[int, int]] = {}
 _LEAD_CARDS_LIMIT = 500
 
@@ -1011,108 +905,80 @@ async def _try_update_card(
             ),
             timeout=DELIVERY_TIMEOUT,
         )
-    except Exception as exc:
-        # Типовые причины: сообщение старше 48ч, удалено, «not modified».
-        log.warning("edit карточки не удался (lead_id=%s): %s — шлём новую", lead_id, exc)
-        return False
+    except TelegramBadRequest as exc:
+        if 'message is not modified' not in str(exc):
+            raise
 
     if photos or docs:
         try:
             await _send_attachments(bot, card_chat, photos, docs, reply_to=card_mid)
         except Exception as exc:
             log.warning("Вложения дополнения не отправлены (lead_id=%s): %s", lead_id, exc)
-    try:
-        await asyncio.wait_for(
-            bot.send_message(
-                card_chat,
-                "📝 <i>Клиент дополнил заявку — карточка выше обновлена</i>",
-                reply_to_message_id=card_mid,
-                disable_web_page_preview=True,
-            ),
-            timeout=DELIVERY_TIMEOUT,
-        )
-    except Exception as exc:
-        log.warning("Уведомление о дополнении не отправлено (lead_id=%s): %s", lead_id, exc)
     return True
 
 
-async def deliver_to_group(
-    bot: Bot,
-    chat_id: object,
-    payload: dict,
-    photos: list[Attachment],
-    docs: list[Attachment],
-    n_missing: int,
-) -> None:
-    """Доставляет лид в группу с ретраями. Порядок (фидбек E2E 2026-08-13):
-    СНАЧАЛА карточка с кнопками, ПОТОМ вложения — ответами под ней. Так каждый
-    лид в чате начинается с карточки, а файлы визуально привязаны к ней
-    тредом (одним сообщением нельзя: альбом Telegram не смешивает фото с PDF
-    и не несёт inline-кнопки). Переживает флапы сети до Telegram. Работает в
-    фоне (см. handle_notify) — сайт не ждёт.
-    """
-    lead_id = str(payload.get("lead_id") or "")
-    stage = str(payload.get("stage") or "")
+async def send_durable_lead(app, payload):
+    bot = app.get('bot')
+    if bot is None:
+        raise Retryable()
+    lead_id = str(payload['lead_id'])
+    photos, docs, missing = resolve_attachments(payload)
+    chat = int(GROUP_CHAT_ID) if re.fullmatch(r'-?\d+', GROUP_CHAT_ID) else GROUP_CHAT_ID
+    if payload.get('stage') == 'flushed':
+        try: await send_flushed_conversion(payload)
+        except Exception: raise Retryable()
+    try:
+        if payload.get('stage') == 'updated' and await _try_update_card(bot,payload,photos,docs,missing):
+            c,m = _lead_cards[lead_id]
+            return {'chat_id':c,'message_id':m}
+        msg=await asyncio.wait_for(bot.send_message(chat,format_lead(payload,len(photos),len(docs),missing),
+            reply_markup=qual_kb(),disable_web_page_preview=True),timeout=DELIVERY_TIMEOUT)
+    except TelegramRetryAfter as e: raise Retryable(e.retry_after)
+    except (TelegramBadRequest,TelegramUnauthorizedError,TelegramForbiddenError): raise Permanent()
+    except ClientConnectorError: raise Retryable()
+    _remember_card(lead_id,msg.chat.id,msg.message_id)
+    # Attachments are supplementary; failure never replays a received primary card.
+    if photos or docs:
+        try: await _send_attachments(bot,chat,photos,docs,reply_to=msg.message_id)
+        except Exception: log.warning('Supplementary attachment failed for lead %s',lead_id)
+    return {'chat_id':msg.chat.id,'message_id':msg.message_id}
 
-    # Дополнение уже отправленного лида: редактируем старую карточку.
-    if stage == "updated" and await _try_update_card(bot, payload, photos, docs, n_missing):
-        STATS["sent"] = int(STATS["sent"]) + 1  # type: ignore[arg-type]
-        STATS["last_sent_at"] = datetime.now(MSK).isoformat(timespec="seconds")
-        log.info("Лид дополнен (edit карточки, lead_id=%s)", lead_id)
-        return
 
-    text = format_lead(payload, len(photos), len(docs), n_missing)
-    for attempt in range(1, DELIVERY_ATTEMPTS + 1):
-        try:
-            if stage == 'flushed':
-                await send_flushed_conversion(payload)
-            msg = await asyncio.wait_for(
-                bot.send_message(
-                    chat_id,
-                    text,
-                    reply_markup=qual_kb(),
-                    disable_web_page_preview=True,
-                ),
-                timeout=DELIVERY_TIMEOUT,
-            )
-            _remember_card(lead_id, msg.chat.id, msg.message_id)
-            # Вложения — ответами под карточкой. Ошибка тут карточку не
-            # отменяет: файлы лежат в DATA_DIR, в карточке есть пометка 📎.
-            if photos or docs:
-                try:
-                    await _send_attachments(bot, chat_id, photos, docs, reply_to=msg.message_id)
-                except Exception as exc:
-                    log.warning(
-                        "Вложения не отправлены (lead_id=%s): %s — карточка уже в группе",
-                        lead_id, exc,
-                    )
-            STATS["sent"] = int(STATS["sent"]) + 1  # type: ignore[arg-type]
-            STATS["last_sent_at"] = datetime.now(MSK).isoformat(timespec="seconds")
-            log.info(
-                "Лид отправлен в группу %s (lead_id=%s, попытка %d/%d)",
-                chat_id, lead_id, attempt, DELIVERY_ATTEMPTS,
-            )
-            outbox_drop(lead_id)  # если заявка лежала в очереди — она доставлена
-            return
-        except Exception as exc:
-            # Тип обязателен: у asyncio.TimeoutError пустой str(), и без него
-            # причина падения выглядит в логах как пустая строка (боевой
-            # разбор 22.08.2026 — час ушёл на то, чтобы это понять).
-            log.warning(
-                "Отправка в группу не удалась (lead_id=%s, попытка %d/%d): %s: %s",
-                lead_id, attempt, DELIVERY_ATTEMPTS, type(exc).__name__, exc or "—",
-            )
-            if attempt < DELIVERY_ATTEMPTS:
-                await asyncio.sleep(DELIVERY_BACKOFF[attempt - 1])
+_delivery_service = None
 
-    STATS["failed"] = int(STATS["failed"]) + 1  # type: ignore[arg-type]
-    STATS["last_error"] = f"lead_id={lead_id}: не доставлено за {DELIVERY_ATTEMPTS} попыток"
-    log.error(
-        "Лид НЕ доставлен в группу (lead_id=%s) — попытки исчерпаны, откладываю в очередь",
-        lead_id,
-    )
-    # Заявка НЕ теряется: ложится на диск и повторяется фоном (outbox_retry_loop).
-    outbox_put(payload)
+
+def get_delivery():
+    global _delivery_service
+    if _delivery_service is None:
+        directory=Path(DATA_DIR or str(Path.cwd()/'data'))/'delivery'/'telegram'
+        _delivery_service=Queue(directory)
+        with _delivery_service.db() as db:
+            rows=db.execute("SELECT payload,receipt FROM jobs WHERE state='sent' ORDER BY updated_at").fetchall()
+        for row in rows:
+            data=json.loads(row['payload']); receipt=json.loads(row['receipt'])
+            _remember_card(data['lead_id'],int(receipt['chat_id']),int(receipt['message_id']))
+    return _delivery_service
+
+
+def delivery_stats():
+    try: return get_delivery().stats()
+    except Exception: return {'ok':False,'storage_error':True}
+
+
+def delivery_key(data):
+    if not isinstance(data.get('lead_id'),str) or not data['lead_id'] or len(data['lead_id'])>200:
+        raise ValueError('lead_id required')
+    return hashlib.sha256(json.dumps(data,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+
+
+async def delivery_lifecycle(app):
+    queue=get_delivery()
+    task=asyncio.create_task(queue.worker(lambda data:send_durable_lead(app,data)))
+    try: yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        queue.close()
 
 
 async def handle_notify(request: web.Request) -> web.Response:
@@ -1139,19 +1005,16 @@ async def handle_notify(request: web.Request) -> web.Response:
     if not isinstance(data, dict):
         return web.json_response({"ok": False, "error": "bad_json"}, status=400)
 
-    # 4. Доставка — В ФОНЕ с ретраями. Сразу отвечаем {ok:true}, чтобы сайт не
-    #    ждал медленный/флапающий Telegram: лид уже сохранён в leads.jsonl
-    #    независимо от нас (persist обязателен, notify — нет).
-    STATS["received"] = int(STATS["received"]) + 1  # type: ignore[arg-type]
-    photos, docs, missing = resolve_attachments(data)
-    bot: Bot = request.app["bot"]
-    chat_id: object = int(GROUP_CHAT_ID) if re.fullmatch(r"-?\d+", GROUP_CHAT_ID) else GROUP_CHAT_ID
-
-    task = asyncio.create_task(deliver_to_group(bot, chat_id, data, photos, docs, missing))
-    _bg_tasks.add(task)
-    task.add_done_callback(_bg_tasks.discard)
-
-    return web.json_response({"ok": True})
+    # Acknowledge only after the SQLite commit. No network calls in this handler.
+    try:
+        key=delivery_key(data)
+        state=get_delivery().enqueue(key,data)
+    except ValueError:
+        return web.json_response({'ok':False,'error':'invalid_lead'},status=400)
+    except Exception:
+        return web.json_response({'ok':False,'error':'delivery_storage_failed'},status=503)
+    STATS['received']=int(STATS['received'])+1
+    return web.json_response({'ok':True,'durable':True,'state':state})
 
 
 async def handle_health(request: web.Request) -> web.Response:
@@ -1163,7 +1026,7 @@ async def handle_health(request: web.Request) -> web.Response:
         "uptime_seconds": int(time.time() - STARTED_AT),
         "group_configured": bool(GROUP_CHAT_ID),
         "pending_delivery": len(_bg_tasks),
-        "outbox_pending": outbox_pending(),
+        "delivery": delivery_stats(),
         "leads": {
             "received": STATS["received"],
             "sent": STATS["sent"],
@@ -1185,8 +1048,15 @@ async def handle_health(request: web.Request) -> web.Response:
         except Exception as exc:
             payload["telegram_reachable"] = False
             payload["telegram_error"] = str(exc)
-    payload['conversions'] = get_conversions().stats()
-    payload['ok'] = bool(payload['ok'] and payload['conversions']['ok'])
+    legacy=Path(DATA_DIR or str(Path.cwd()/'data'))/'outbox'/'telegram'
+    try:
+        pending_legacy=any(p.suffix in ('.json','.stale') for p in legacy.iterdir()) if legacy.exists() else False
+    except OSError: pending_legacy=True
+    payload['legacy_reconciliation_required']=pending_legacy
+    payload['ok']=not pending_legacy
+    try: payload['conversions'] = get_conversions().stats()
+    except Exception: payload['conversions'] = {'ok':False,'storage_error':True}
+    payload['ok'] = bool(payload['ok'] and payload['conversions']['ok'] and payload['delivery']['ok'])
     return web.json_response(payload, status=200 if payload['ok'] else 503)
 
 
@@ -1320,6 +1190,7 @@ async def main() -> None:
     # ВСЕГО релиза, включая сайт (правка 2026-08-14).
     app = web.Application()
     app.cleanup_ctx.append(conversion_lifecycle)
+    app.cleanup_ctx.append(delivery_lifecycle)
     app["bot"] = None
     app.router.add_post("/notify", handle_notify)
     app.router.add_post("/peer-status", handle_peer_status)
@@ -1391,12 +1262,6 @@ async def main() -> None:
     # доставки, которых ждут при остановке сервиса, а этот цикл бесконечный —
     # ждать его нельзя. Запускается всегда, когда известна группа: это не
     # мониторинг, а доставка заявок.
-    outbox_task: asyncio.Task | None = None
-    if GROUP_CHAT_ID:
-        outbox_task = asyncio.create_task(outbox_retry_loop(bot, GROUP_CHAT_ID))
-        pending = outbox_pending()
-        if pending:
-            log.warning("В очереди повторов уже лежит заявок: %d", pending)
 
     # Ссылку держим отдельно от _bg_tasks: там лежат доставки лидов, которых
     # ждут при остановке сервиса, а watchdog бесконечный — ждать его нельзя.
@@ -1445,8 +1310,6 @@ async def main() -> None:
     finally:
         if watchdog_task is not None:
             watchdog_task.cancel()  # бесконечный цикл — снимаем сразу
-        if outbox_task is not None:
-            outbox_task.cancel()
         # Дать лидам «в полёте» шанс доставиться до остановки сервиса.
         if _bg_tasks:
             log.info("Ждём доставки %d лидов перед остановкой…", len(_bg_tasks))

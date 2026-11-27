@@ -102,6 +102,8 @@ async function postToBot(url, payload) {
       signal: controller.signal,
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const receipt = await res.json();
+        if (receipt?.ok !== true || receipt?.durable !== true) throw new Error('Receiver did not acknowledge durable acceptance');
     return true;
   } finally {
     clearTimeout(timer);

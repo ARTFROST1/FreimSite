@@ -40,6 +40,8 @@ from __future__ import annotations
 
 import asyncio
 from metrika_conversions import ConversionQueue
+from lead_delivery import Queue, Retryable, Permanent
+import hashlib
 import html
 import json
 import logging
@@ -832,7 +834,6 @@ _LEAD_CARDS_LIMIT = 500
 def _remember_lead_card(lead_id: str, mid: str) -> None:
     if not lead_id or not mid:
         return
-    outbox_drop(lead_id)  # карточка в чате — из очереди повторов убираем
     _lead_cards[lead_id] = mid
     _lead_cards.move_to_end(lead_id)
     while len(_lead_cards) > _LEAD_CARDS_LIMIT:
@@ -856,195 +857,39 @@ async def _try_update_card(
 
     clean = {k: v for k, v in data.items() if k != "stage"}
     text = format_lead(clean, attach_note)
-    try:
-        await api.edit_message(mid, text, attachments)
-    except Exception as exc:
-        log.warning("Правка карточки не удалась (lead_id=%s, mid=%s): %s", lead_id, mid, exc)
-        return False
-
-    _cache_card(mid, text, attachments)
-    try:
-        await api.send_message(
-            MAX_CHAT_ID,
-            "📝 <i>Клиент дополнил заявку — карточка выше обновлена</i>",
-            link={"type": "reply", "mid": mid},
-        )
-    except Exception as exc:
-        log.warning("Уведомление о дополнении не доставлено (lead_id=%s): %s", lead_id, exc)
+    await api.edit_message(mid,text,attachments)
+    _cache_card(mid,text,attachments)
     return True
 
 
-async def deliver_lead(data: dict) -> None:
-    """Заливает вложения, шлёт карточку с кнопками; 5 попыток с паузами.
-
-    Работает в фоне (см. handle_notify) — сайт не ждёт медленный MAX.
-    """
-    api = API
-    if api is None:  # защитный случай: notify отвечает 503 раньше
-        return
-    lead_id = data.get("lead_id")
-
-    # Вложения заливаем один раз, до цикла ретраев отправки сообщения.
+async def send_durable_lead(app, data):
+    api=API
+    if api is None: raise Retryable()
+    lead_id=str(data['lead_id'])
+    try: files,note=await upload_lead_attachments(api,data)
+    except Exception: raise Retryable()
+    attachments=[*files,status_keyboard()]
+    text=format_lead(data,note)
+    if data.get('stage')=='flushed':
+        try: await send_metrika_goal('lead_flushed',str(data.get('client_id') or ''),dedup_key=f'lead:{lead_id}',yclid=str(data.get('yclid') or ''),offline=True)
+        except Exception: raise Retryable()
     try:
-        file_attachments, attach_note = await upload_lead_attachments(api, data)
-    except Exception as exc:
-        log.warning("Заливка вложений упала (lead_id=%s): %s", lead_id, exc)
-        file_attachments, attach_note = [], "📎 файл недоступен"
-
-    text = format_lead(data, attach_note)
-    attachments = [*file_attachments, status_keyboard()]
-
-    # Дополнение уже отправленного лида: правим карточку вместо новой.
-    if data.get("stage") == "updated":
-        if await _try_update_card(api, data, attachments, attach_note):
-            STATS["sent"] = int(STATS["sent"]) + 1  # type: ignore[arg-type]
-            STATS["last_sent_at"] = datetime.now(MSK).isoformat(timespec="seconds")
-            log.info("Лид дополнен (правка карточки, lead_id=%s)", lead_id)
-            return
-
-    for attempt in range(1, DELIVERY_ATTEMPTS + 1):
-        try:
-            if data.get('stage') == 'flushed':
-                await send_metrika_goal('lead_flushed', str(data.get('client_id') or ''),
-                    dedup_key=f'lead:{lead_id}', yclid=str(data.get('yclid') or ''), offline=True)
-            result = await api.send_message(MAX_CHAT_ID, text, attachments)
-            STATS["sent"] = int(STATS["sent"]) + 1  # type: ignore[arg-type]
-            STATS["last_sent_at"] = datetime.now(MSK).isoformat(timespec="seconds")
-            mid = str(((result.get("message") or {}).get("body") or {}).get("mid") or "")
-            _cache_card(mid, text, attachments)
-            _remember_lead_card(str(lead_id or ""), mid)
-            log.info(
-                "Лид доставлен в группу (lead_id=%s, mid=%s, попытка %d/%d)",
-                lead_id, mid or "?", attempt, DELIVERY_ATTEMPTS,
-            )
-            return
-        except MaxApiError as exc:
-            # Фолбэк: вложения так и не «дозрели» / отвергнуты — шлём без них.
-            if attachments != [status_keyboard()] and "attachment" in exc.body:
-                log.warning(
-                    "Вложения отвергнуты (lead_id=%s): %s — шлём карточку без них",
-                    lead_id, exc,
-                )
-                text = format_lead(data, "📎 файл недоступен" if file_attachments else attach_note)
-                attachments = [status_keyboard()]
-                continue
-            log.warning(
-                "Отправка в группу не удалась (lead_id=%s, попытка %d/%d): %s",
-                lead_id, attempt, DELIVERY_ATTEMPTS, exc,
-            )
-        except Exception as exc:
-            # Тип обязателен: у asyncio.TimeoutError пустой str(), и без него
-            # причина падения выглядит в логах как пустая строка.
-            log.warning(
-                "Отправка в группу не удалась (lead_id=%s, попытка %d/%d): %s: %s",
-                lead_id, attempt, DELIVERY_ATTEMPTS, type(exc).__name__, exc or "—",
-            )
-        if attempt < DELIVERY_ATTEMPTS:
-            await asyncio.sleep(DELIVERY_BACKOFF[min(attempt - 1, len(DELIVERY_BACKOFF) - 1)])
-
-    STATS["failed"] = int(STATS["failed"]) + 1  # type: ignore[arg-type]
-    STATS["last_error"] = f"lead_id={lead_id}: не доставлено за {DELIVERY_ATTEMPTS} попыток"
-    log.error(
-        "Лид НЕ доставлен в группу (lead_id=%s) — попытки исчерпаны, откладываю в очередь",
-        lead_id,
-    )
-    outbox_put(data)  # заявка не теряется: повторим фоном (outbox_retry_loop)
+        if data.get('stage')=='updated' and await _try_update_card(api,data,attachments,note):
+            return {'chat_id':MAX_CHAT_ID,'message_id':_lead_cards[lead_id]}
+        result=await api.send_message(MAX_CHAT_ID,text,attachments)
+        mid=str(((result.get('message') or {}).get('body') or {}).get('mid') or '')
+        if not mid: raise RuntimeError('Missing message receipt')
+    except MaxApiError as e:
+        if e.status==429: raise Retryable()
+        if 400<=e.status<500: raise Permanent()
+        raise
+    except (httpx.ConnectError,httpx.ConnectTimeout): raise Retryable()
+    _cache_card(mid,text,attachments)
+    _remember_lead_card(lead_id,mid)
+    return {'chat_id':MAX_CHAT_ID,'message_id':mid}
 
 
 # ─── Очередь недоставленных и связь с соседним ботом ─────────────────────────
-def _outbox_dir() -> Path | None:
-    if not DATA_DIR:
-        return None
-    d = Path(DATA_DIR) / "outbox" / "max"
-    try:
-        d.mkdir(parents=True, exist_ok=True)
-    except Exception as exc:
-        log.error("Не удалось создать каталог очереди %s: %s", d, exc)
-        return None
-    return d
-
-
-def outbox_put(payload: dict) -> None:
-    """Отложить недоставленную заявку: имя файла — lead_id, повтор перезапишет."""
-    d = _outbox_dir()
-    lead_id = str(payload.get("lead_id") or "")
-    if d is None or not lead_id:
-        log.error("Заявка не доставлена и НЕ отложена (lead_id=%s, DATA_DIR=%r)", lead_id, DATA_DIR)
-        return
-    record = {"queued_at": datetime.now(timezone.utc).isoformat(), "payload": payload}
-    try:
-        tmp = d / f"{lead_id}.json.tmp"
-        tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(d / f"{lead_id}.json")
-        log.warning("Заявка отложена в очередь повторов (lead_id=%s)", lead_id)
-    except Exception as exc:
-        log.error("Не удалось отложить заявку (lead_id=%s): %s", lead_id, exc)
-
-
-def outbox_drop(lead_id: str) -> None:
-    d = _outbox_dir()
-    if d is None or not lead_id:
-        return
-    try:
-        (d / f"{lead_id}.json").unlink(missing_ok=True)
-    except Exception as exc:
-        log.warning("Не удалось убрать из очереди (lead_id=%s): %s", lead_id, exc)
-
-
-def outbox_pending() -> int:
-    d = _outbox_dir()
-    if d is None:
-        return 0
-    try:
-        return len(list(d.glob("*.json")))
-    except Exception:
-        return 0
-
-
-async def outbox_retry_loop() -> None:
-    """Фоновый повтор недоставленных заявок (см. комментарий у OUTBOX_*)."""
-    while True:
-        await asyncio.sleep(OUTBOX_RETRY_SECONDS)
-        d = _outbox_dir()
-        if d is None:
-            continue
-        try:
-            files = sorted(d.glob("*.json"))
-        except Exception as exc:
-            log.error("Очередь недоступна: %s", exc)
-            continue
-        if not files:
-            continue
-        log.info("Очередь повторов: %d заявок", len(files))
-        for f in files:
-            try:
-                record = json.loads(f.read_text(encoding="utf-8"))
-            except Exception as exc:
-                log.error("Битый файл очереди %s: %s", f.name, exc)
-                continue
-            payload = record.get("payload") or {}
-            lead_id = str(payload.get("lead_id") or "")
-            try:
-                age_h = (
-                    datetime.now(timezone.utc)
-                    - datetime.fromisoformat(str(record.get("queued_at")))
-                ).total_seconds() / 3600
-            except Exception:
-                age_h = 0.0
-            if OUTBOX_GIVE_UP_HOURS > 0 and age_h > OUTBOX_GIVE_UP_HOURS:
-                log.error(
-                    "Заявка в очереди больше %d ч (lead_id=%s) — прекращаю попытки",
-                    OUTBOX_GIVE_UP_HOURS, lead_id,
-                )
-                try:
-                    f.rename(f.with_suffix(".stale"))
-                except Exception:
-                    pass
-                continue
-            log.info("Повтор доставки (lead_id=%s, в очереди %.1f ч)", lead_id, age_h)
-            await deliver_lead(payload)
-
-
 async def notify_peer_status(lead_id: str, label: str, by: str) -> None:
     """Сообщить Telegram-боту о нажатом статусе. Fire-and-forget."""
     if not PEER_STATUS_URL or not lead_id:
@@ -1286,8 +1131,45 @@ async def poll_updates() -> None:
 
 
 # ─── HTTP-приёмник лидов ─────────────────────────────────────────────────────
+_delivery_service = None
+
+
+def get_delivery():
+    global _delivery_service
+    if _delivery_service is None:
+        directory=Path(DATA_DIR or str(Path.cwd()/'data'))/'delivery'/'max'
+        _delivery_service=Queue(directory)
+        with _delivery_service.db() as db:
+            rows=db.execute("SELECT payload,receipt FROM jobs WHERE state='sent' ORDER BY updated_at").fetchall()
+        for row in rows:
+            data=json.loads(row['payload']); receipt=json.loads(row['receipt'])
+            _remember_lead_card(data['lead_id'],str(receipt['message_id']))
+    return _delivery_service
+
+
+def delivery_stats():
+    try: return get_delivery().stats()
+    except Exception: return {'ok':False,'storage_error':True}
+
+
+def delivery_key(data):
+    if not isinstance(data.get('lead_id'),str) or not data['lead_id'] or len(data['lead_id'])>200:
+        raise ValueError('lead_id required')
+    return hashlib.sha256(json.dumps(data,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
+
+
+async def delivery_lifecycle(app):
+    queue=get_delivery()
+    task=asyncio.create_task(queue.worker(lambda data:send_durable_lead(app,data)))
+    try: yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task,return_exceptions=True)
+        queue.close()
+
+
 async def handle_notify(request: web.Request) -> web.Response:
-    """POST /notify — лид от сайта (спека §2.2). Мгновенный ack, доставка в фоне."""
+    """POST /notify — durable ACK; delivery is performed by the shared worker."""
     # 0. Без токена бот мирно спит: не 500 и не падение — осмысленный 503.
     if not MAX_TOKEN or API is None:
         return web.json_response({"ok": False, "error": "max_token_not_set"}, status=503)
@@ -1311,14 +1193,16 @@ async def handle_notify(request: web.Request) -> web.Response:
     if not isinstance(data, dict):
         return web.json_response({"ok": False, "error": "bad_json"}, status=400)
 
-    # 4. Доставка — В ФОНЕ с ретраями (5 × 2/4/8/16 c). Сразу отвечаем 200:
-    #    лид на сайте уже сохранён в leads.jsonl, сайт не должен ждать MAX.
-    STATS["received"] = int(STATS["received"]) + 1  # type: ignore[arg-type]
-    task = asyncio.create_task(deliver_lead(data))
-    _bg_tasks.add(task)
-    task.add_done_callback(_bg_tasks.discard)
-
-    return web.json_response({"ok": True, "queued": True})
+    # Acknowledge only after the SQLite commit. No network calls in this handler.
+    try:
+        key=delivery_key(data)
+        state=get_delivery().enqueue(key,data)
+    except ValueError:
+        return web.json_response({'ok':False,'error':'invalid_lead'},status=400)
+    except Exception:
+        return web.json_response({'ok':False,'error':'delivery_storage_failed'},status=503)
+    STATS['received']=int(STATS['received'])+1
+    return web.json_response({'ok':True,'durable':True,'state':state})
 
 
 async def handle_health(request: web.Request) -> web.Response:
@@ -1330,7 +1214,7 @@ async def handle_health(request: web.Request) -> web.Response:
         "uptime_seconds": int(time.time() - STARTED_AT),
         "chat_configured": bool(MAX_CHAT_ID),
         "pending_delivery": len(_bg_tasks),
-        "outbox_pending": outbox_pending(),
+        "delivery": delivery_stats(),
         "leads": {
             "received": STATS["received"],
             "sent": STATS["sent"],
@@ -1342,8 +1226,15 @@ async def handle_health(request: web.Request) -> web.Response:
     }
     if not MAX_TOKEN:
         payload["waiting_for"] = "MAX_TOKEN"
-    payload['conversions'] = get_conversions().stats()
-    payload['ok'] = bool(payload['ok'] and payload['conversions']['ok'])
+    legacy=Path(DATA_DIR or str(Path.cwd()/'data'))/'outbox'/'max'
+    try:
+        pending_legacy=any(p.suffix in ('.json','.stale') for p in legacy.iterdir()) if legacy.exists() else False
+    except OSError: pending_legacy=True
+    payload['legacy_reconciliation_required']=pending_legacy
+    payload['ok']=not pending_legacy
+    try: payload['conversions'] = get_conversions().stats()
+    except Exception: payload['conversions'] = {'ok':False,'storage_error':True}
+    payload['ok'] = bool(payload['ok'] and payload['conversions']['ok'] and payload['delivery']['ok'])
     return web.json_response(payload, status=200 if payload['ok'] else 503)
 
 
@@ -1395,6 +1286,7 @@ async def main() -> None:
     # HTTP-приёмник поднимаем ВСЕГДА — даже без токена (/health для Freim Deploy).
     app = web.Application()
     app.cleanup_ctx.append(conversion_lifecycle)
+    app.cleanup_ctx.append(delivery_lifecycle)
     app.router.add_post("/notify", handle_notify)
     app.router.add_post("/peer-status", handle_peer_status)
     app.router.add_get("/health", handle_health)
@@ -1420,7 +1312,6 @@ async def main() -> None:
     log.info("Приёмник лидов слушает http://%s:%s/notify", NOTIFY_HOST, NOTIFY_PORT)
 
     polling_task: asyncio.Task | None = None
-    outbox_task: asyncio.Task | None = None
     if MAX_TOKEN:
         API = MaxClient(MAX_TOKEN, build_max_ssl_context())
         METRIKA_CLIENT = httpx.AsyncClient(
@@ -1430,10 +1321,6 @@ async def main() -> None:
         polling_task = asyncio.create_task(poll_updates())
         # Повтор недоставленных заявок. Ссылку держим отдельно от _bg_tasks:
         # там доставки, которых ждут при остановке, а этот цикл бесконечный.
-        outbox_task = asyncio.create_task(outbox_retry_loop())
-        pending = outbox_pending()
-        if pending:
-            log.warning("В очереди повторов уже лежит заявок: %d", pending)
         log.info(
             "Режим active. Группа: %s",
             MAX_CHAT_ID or "НЕ ЗАДАНА — добавьте бота админом в группу и "
@@ -1466,8 +1353,6 @@ async def main() -> None:
                 await polling_task
             except (asyncio.CancelledError, Exception):
                 pass
-        if outbox_task is not None:
-            outbox_task.cancel()
         # Дать лидам «в полёте» шанс доставиться до остановки сервиса.
         if _bg_tasks:
             log.info("Ждём доставки %d лидов перед остановкой…", len(_bg_tasks))

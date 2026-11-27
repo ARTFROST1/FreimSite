@@ -31,7 +31,7 @@
 | Дизайн-токены | `src/styles/global.css` `@theme` | цвета/шрифты/радиусы — только токенами |
 | Картинки контента | `src/assets/**` через `<ContentImage>` | `public/` — только для стабильных URL (og, favicon, robots) |
 | Шрифты | `src/assets/fonts/` | НЕ в `public/` — теряется immutable-кэш |
-| Лид-пайплайн | `modules/lead-delivery/README.md` + `lead-system.profile.json` | единый контракт; формы/роуты `.example` спят до активации, старые notification-adapters явно legacy |
+| Лид-пайплайн | `modules/lead-delivery/README.md` + `lead-system.profile.json` | единый контракт; формы/роуты `.example` спят до активации, TG/MAX adapters используют общую SQLite-очередь |
 | Деплой | `frostdeploy.json` | штатный путь — панель **Freim Deploy**, манифест обязателен (`docs/en/deploy.md`); имя файла не трогать, см. ниже |
 
 ## Запреты — нарушение ломает сайт молча
@@ -130,4 +130,4 @@
 
 ## Владелец правил системы заявок
 
-Перед изменением доставки/квалификации/health читать `modules/lead-delivery/README.md` и `lead-system.profile.json`. Общие правила менять только в каноническом модуле; локальные adapters и secrets в него не переносить. `VERSION` — источник версии, manifests — фиксация vendor-копий. `npm run audit:lead-system` проверяет совпадение; не выдаёт сертификацию продакшена. Рецепты и bots README ссылаются на контракт и не переопределяют его. Новые notification-интеграции строить на durable receiver, а не копировать старый `/notify` с ACK до устойчивой очереди. Текущие ограничения template-adapters перечислены в profile.
+Перед изменением доставки/квалификации/health читать `modules/lead-delivery/README.md` и `lead-system.profile.json`. Общие правила менять только в каноническом модуле; локальные adapters и secrets в него не переносить. `VERSION` — источник версии, manifests — фиксация vendor-копий. `npm run audit:lead-system` проверяет совпадение; не выдаёт сертификацию продакшена. Рецепты и bots README ссылаются на контракт и не переопределяют его. Новые notification-интеграции строить на общем Queue/operations. `/notify` подтверждает только SQLite commit; старые outbox-файлы при миграции требуют сверки.

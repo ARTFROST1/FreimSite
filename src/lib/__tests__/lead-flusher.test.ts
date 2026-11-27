@@ -62,7 +62,7 @@ describe('flushTick', () => {
     const calls: Array<{ url: string; body: any; headers: Record<string, string> }> = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       calls.push({ url: String(url), body: JSON.parse(String(init.body)), headers: init.headers as any });
-      return new Response('{}', { status: 200 });
+      return Response.json({ok:true,durable:true});
     });
 
     const { flushTick } = await loadFlusher();

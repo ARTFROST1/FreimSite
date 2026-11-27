@@ -1,6 +1,6 @@
 # Telegram-бот приёма лидов
 
-> Гарантии доставки и серверные конверсии: [канонический контракт](../../modules/lead-delivery/README.md). Фактический legacy notification-профиль и ограничения — в `lead-system.profile.json`.
+> Доставка, retries, receipts и health: [канонический контракт](../../modules/lead-delivery/README.md). Профиль `messenger-receiver`: `/notify` возвращает `{ok:true,durable:true,state}` после SQLite commit. Локальные настройки ниже не переопределяют контракт.
 
 Один процесс: локальный HTTP-приёмник лидов от сайта (`POST /notify` на
 `127.0.0.1:8091`) + Telegram long polling. Форматирует лид в карточку
@@ -39,14 +39,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 тело — полный лид (формат — см. `../README.md`): `lead_id`,
 `stage: complete|flushed|updated`, `phone`, `name`, `type`, `message`,
 `contactMethod`, `prefill/case`, `source`, `client_id`, UTM, `yclid/gclid`,
-`attachments[]` (`path` относительно `DATA_DIR`). Ответ `200 {"ok": true}` =
-принято в фоновую доставку (ретраи 5 попыток, backoff 2/4/8/16 с).
+`attachments[]` (`path` относительно `DATA_DIR`). Ответ `200 {"ok":true,"durable":true,"state":"queued"}` =
+устойчиво принято; состояние доставки и повторов определяет общий worker.
 Ошибки: `403 forbidden` (секрет), `503 group_not_configured`, `400 bad_json`.
 
 Порядок в чате: сначала карточка с кнопками, затем вложения — ответами под
-ней. `stage=updated` редактирует ранее отправленную карточку (реестр живёт
-в памяти процесса; после рестарта придёт fallback-карточка «Дополнение к
-заявке»).
+ней. `stage=updated` редактирует ранее отправленную карточку (реестр восстанавливается
+из сохранённых квитанций после рестарта).
 
 `GET /health` — uptime, счётчики received/sent/failed, `pending_delivery`;
 `?deep=1` дополнительно дёргает `getMe`.

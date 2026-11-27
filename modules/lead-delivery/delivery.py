@@ -8,7 +8,7 @@ import fcntl
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION = '1.1.1'
+VERSION = '1.2.0'
 
 
 class Retryable(Exception):
@@ -36,14 +36,18 @@ class Queue:
             os.close(fd)
         except FileExistsError:
             pass
-        with self.db() as db:
-            db.execute('''CREATE TABLE IF NOT EXISTS jobs (
-                id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL,
-                first_at REAL NOT NULL, next_at REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-                receipt TEXT, error TEXT, updated_at REAL NOT NULL)''')
-            db.execute('CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY, tick REAL)')
-            # A prior worker died between dispatch and durable acknowledgement.
-            db.execute("UPDATE jobs SET state='uncertain',error='interrupted_dispatch' WHERE state='sending'")
+        try:
+            with self.db() as db:
+                db.execute('''CREATE TABLE IF NOT EXISTS jobs (
+                    id TEXT PRIMARY KEY, payload TEXT NOT NULL, state TEXT NOT NULL,
+                    first_at REAL NOT NULL, next_at REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+                    receipt TEXT, error TEXT, updated_at REAL NOT NULL)''')
+                db.execute('CREATE TABLE IF NOT EXISTS worker (id INTEGER PRIMARY KEY, tick REAL)')
+                # A prior worker died between dispatch and durable acknowledgement.
+                db.execute("UPDATE jobs SET state='uncertain',error='interrupted_dispatch' WHERE state='sending'")
+        except Exception:
+            self.lock.close()
+            raise
 
     @contextmanager
     def db(self):

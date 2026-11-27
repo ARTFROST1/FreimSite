@@ -28,3 +28,27 @@ test('OAuth observer uses real results and never expires while idle', () => {
   observer.record(403); assert.equal(observer.stats().ok,false);
   observer.record(200); clock+=86400000; assert.equal(observer.stats().ok,true);
 });
+
+test('provider processing poll is GET-only and validates the saved upload id',async()=>{
+ const {offlineUploadStatus}=await import('../conversions.mjs');
+ const calls=[];
+ const status=await offlineUploadStatus({counter:1,token:'test',uploadId:'7',fetcher:async(url,options)=>{calls.push([String(url),options]);return Response.json({uploading:{id:7,status:'PROCESSED'}})}});
+ assert.equal(status,'PROCESSED');assert.equal(calls.length,1);assert.ok(calls[0][0].endsWith('/uploading/7'));assert.equal(calls[0][1].body,undefined);
+ await assert.rejects(offlineUploadStatus({counter:1,token:'test',uploadId:'7',fetcher:async()=>Response.json({uploading:{id:8,status:'PROCESSED'}})}));
+});
+test('lost receipt lookup adopts only one matching file, never blindly uploads',async()=>{
+ const {findOfflineUpload}=await import('../conversions.mjs');let rows=[{id:7,comment:'stable',line_quantity:1}];
+ const options={counter:1,token:'test',comment:'stable',fetcher:async()=>Response.json({uploadings:rows})};
+ assert.deepEqual(await findOfflineUpload(options),{uploadId:'7'});rows=[];assert.equal(await findOfflineUpload(options),null);
+ rows=[{id:7,comment:'stable',line_quantity:1},{id:8,comment:'stable',line_quantity:1}];assert.equal(await findOfflineUpload(options),null);
+});
+test('OAuth rejection is retryable after configuration repair and observable immediately',async()=>{
+ const observer=createOAuthObserver();
+ await assert.rejects(uploadOffline({counter:1,token:'test',csv:'csv',onResponse:code=>observer.record(code),fetcher:async()=>new Response('',{status:403})}),e=>e.kind==='retry');
+ assert.equal(observer.stats().status,'invalid');
+});
+test('connection refusal before upload can retry; a lost response remains uncertain',async()=>{
+ const options={counter:1,token:'test',csv:'csv',fetcher:async()=>{throw new Error('connect',{cause:{code:'ECONNREFUSED'}})}};
+ await assert.rejects(uploadOffline(options),e=>e.kind==='retry');
+ await assert.rejects(uploadOffline({...options,fetcher:async()=>{throw new Error('timeout')}}),e=>e.kind==='uncertain');
+});

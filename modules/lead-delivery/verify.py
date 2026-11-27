@@ -19,12 +19,12 @@ def verify(profile_path):
         raise ValueError('profile must point to canonical contract')
     if profile.get('read_only_description') is not True:
         raise ValueError('profile must be marked descriptive, not runtime configuration')
-    if profile.get('integration_profile') not in ('python-receiver','node-native','legacy-messenger'):
+    if profile.get('integration_profile') not in ('python-receiver','node-native','legacy-messenger','messenger-receiver'):
         raise ValueError('unsupported integration profile')
     version = (SOURCE / 'VERSION').read_text().strip()
     errors = []
     checked = []
-    for name in ('delivery.py','conversions.py','client.mjs','conversions.mjs'):
+    for name in ('delivery.py','conversions.py','client.mjs','conversions.mjs','operations.mjs'):
         match = re.search(r"\bVERSION\s*=\s*['\"]([^'\"]+)['\"]", (SOURCE/name).read_text())
         if not match or match.group(1) != version:
             errors.append(name + ': runtime version differs from VERSION')
@@ -70,6 +70,12 @@ def verify(profile_path):
         elif kind == 'python-conversions':
             directory = local(vendor['directory'])
             bundle([directory], 'conversion-version.json', [('conversions.py', directory / 'metrika_conversions.py')])
+        elif kind == 'python-notifications':
+            directory=local(vendor['directory'])
+            bundle([directory],'receiver-version.json',[(name,directory/target) for name,target in [('delivery.py','lead_delivery.py'),('manage.py','manage_delivery.py')]])
+        elif kind == 'node-operations':
+            directory=local(vendor['directory'])
+            bundle([directory],'operations-version.json',[(name,directory/name) for name in ['operations.mjs','operations.d.mts','manage-operations.mjs']])
         elif kind == 'node-conversions':
             directory = local(vendor['directory'])
             bundle([directory], 'conversion-version.json', [(name, directory / name) for name in
