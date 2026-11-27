@@ -103,3 +103,60 @@ Tests use temporary storage, fake clocks and fake transports. Host integration m
 also test actual HTTP authentication, durable ACK, outage/restart and health status.
 For a real Telegram smoke test use a separate authorized test chat, with cleanup;
 no production messages are sent by this suite.
+
+## Offline qualifications (1.1.0)
+
+`conversions.py` is the canonical durable queue for Python bots. Both messengers
+share `metrika-conversions-v1.sqlite` in the project's persistent data directory.
+Adapters persist `enqueue(source_key, goal, client_id, yclid)` before acknowledging
+manager actions. A stable lead ID deduplicates the same goal across messengers;
+legacy cards without an ID fall back to a channel/card key. No old verdicts are
+invented or backfilled. A new goal for the same lead is a distinct funnel event.
+
+**All bot-originated server events use offline upload, including delayed flushes.**
+There is no fallback to MP when OAuth is missing. Browser events retain their normal
+immediate collection. This avoids guessing visit age from the time a form was saved.
+The existing goal identifiers are preserved; CSV contains `ClientId` (or `Yclid`),
+`Target`, and the immutable Unix time of the manager decision. No revenue is invented.
+Identifiers are attribution inputs; a successful upload alone does not prove linkage.
+
+`METRIKA_COUNTER_ID` and **`METRIKA_OAUTH_TOKEN`** are required for enabled bots.
+OAuth must grant access to the intended counter, read access for monitoring, and
+`metrika:offline_data` or `metrika:write` for uploads. `METRIKA_MP_TOKEN` is a different
+secret and cannot substitute for OAuth. Credentials are read by adapters at runtime,
+never vendored or persisted in job payloads. Configure each business separately.
+
+Every minute the active worker reads the offline upload list even if no events exist.
+An invalid/revoked token, loss of access or stale validation makes health unhealthy;
+the host returns 503 so its external monitor alerts the owner. Secret values and raw
+API exceptions never appear in health/logs. This detects expiry, not predicts a TTL
+that the provider has not supplied. Network failures are also visible as unavailable.
+
+Job states: queued → uploading → accepted (upload receipt) → processed (provider
+finished). Permanent rejection, absent identifiers and uncertain dispatch require
+attention. A POST timeout is reconciled through its unique upload comment; it is not
+blindly reuploaded. 429 and failures before connecting retry safely. The manager's
+original timestamp never changes during retries. Accepted jobs are polled, never
+re-POSTed. Provider linkage failures remain visible; `PROCESSED` is not a promise of
+attribution or an actual sale. Poll age and original queue age are tracked separately.
+
+`conversions.mjs` gives Node hosts the same CSV, receipt validation, retry/uncertain
+classification and OAuth probe. Hosts retain their durable qualification service;
+`uploadId` means accepted, not attributed. `OfflineFailure` must be mapped to the
+host's existing persistent state machine; do not turn uncertainty into an automatic retry.
+
+Standalone install examples (repeat destination flags as needed):
+
+```sh
+python3 modules/lead-delivery/install.py --conversion-python-dir bots/telegram --conversion-python-dir bots/max
+python3 modules/lead-delivery/install.py --conversion-node-dir src/lib/lead-delivery
+```
+
+Runtime integration: start `ConversionQueue.worker()` with the process; cancel on
+shutdown; include `stats()` in monitoring health. A disabled messenger may use
+`required=False`; an enabled messenger must not report healthy with missing OAuth.
+The external monitor's interval remains a host decision (the current standard is 5 minutes).
+
+Official contracts: [offline import](https://yandex.ru/dev/metrika/ru/management/offline-conv),
+[OAuth permissions](https://yandex.ru/dev/metrika/ru/intro/authorization),
+[processing status](https://yandex.ru/dev/metrika/ru/management/openapi/offline_conversions/findAll_1).

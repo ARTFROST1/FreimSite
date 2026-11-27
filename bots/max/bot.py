@@ -39,6 +39,7 @@
 from __future__ import annotations
 
 import asyncio
+from metrika_conversions import ConversionQueue
 import html
 import json
 import logging
@@ -142,8 +143,8 @@ DATA_DIR = _env("LEAD_DATA_DIR", "DATA_DIR")
 METRIKA_COUNTER_ID = _env("METRIKA_COUNTER_ID", "PUBLIC_YANDEX_METRIKA_ID")
 METRIKA_MP_TOKEN = _env("METRIKA_MP_TOKEN")
 # OAuth-токен для Offline Conversions API (scope metrika:offline_data или
-# metrika:write; живёт 1 год). Задан → квал-кнопки идут офлайн-конверсиями
-# (окно 21 день); пуст → фолбэк на Measurement Protocol (окно 12 часов).
+# metrika:write; проверяется раз в минуту). Задан → квал-кнопки идут офлайн-конверсиями
+# Без OAuth события остаются в офлайн-очереди; MP-fallback запрещён.
 METRIKA_OAUTH_TOKEN = _env("METRIKA_OAUTH_TOKEN")
 
 # PEM-файл Russian Trusted Root CA (Минцифры). НЕ НУЖЕН для дефолтного хоста:
@@ -469,6 +470,7 @@ def format_lead(data: dict, attach_note: str | None) -> str:
 
     # ── Аналитика / метки ───────────────────────────────────────────────────
     analytics = [
+        _row("lead_id", data.get("lead_id")),
         _row("client_id", data.get("client_id")),
         _row("source", data.get("utm_source")),
         _row("medium", data.get("utm_medium")),
@@ -791,94 +793,31 @@ def _extract_field(text: str, label: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-async def _mp_collect(goal: str, cid: str, yclid: str = "") -> bool:
-    """GET mc.yandex.ru/collect/ — цель через Measurement Protocol.
+_conversion_service = None
 
-    mc.yandex.ru — обычный certifi-контекст (сертификат НЕ Минцифры).
-    Окно: событие должно попадать в 12 часов после конца визита, позже
-    Метрика молча отбрасывает — поэтому канал только для lead_flushed
-    (стреляет через 15 мин) и как фолбэк без OAuth-токена.
-    """
-    if not METRIKA_MP_TOKEN or METRIKA_CLIENT is None:
-        return False
-    params = {
-        "tid": METRIKA_COUNTER_ID,
-        "cid": cid,
-        "t": "event",
-        "ea": goal,
-        "ms": METRIKA_MP_TOKEN,
-    }
-    if yclid:
-        params["yclid"] = yclid
+
+def get_conversions():
+    global _conversion_service
+    if _conversion_service is None:
+        directory = DATA_DIR or str(Path.cwd() / 'data')
+        _conversion_service = ConversionQueue(directory, METRIKA_COUNTER_ID, lambda: METRIKA_OAUTH_TOKEN, required=bool(MAX_TOKEN))
+    return _conversion_service
+
+
+async def conversion_lifecycle(app):
+    task = asyncio.create_task(get_conversions().worker())
     try:
-        resp = await METRIKA_CLIENT.get("https://mc.yandex.ru/collect/", params=params)
-        if resp.status_code == 200:
-            log.info("Цель %s → Метрика MP (cid=%s)", goal, cid)
-            return True
-        log.warning("Метрика collect %s: HTTP %s %s", goal, resp.status_code, resp.text[:200])
-    except Exception as exc:
-        log.warning("Не удалось отправить цель %s: %s", goal, exc)
-    return False
-
-
-async def _offline_upload(goal: str, cid: str) -> bool:
-    """Одна конверсия через Offline Conversions API (окно привязки 21 день).
-
-    CSV из одной строки: ClientId,Target,DateTime (unix-секунды, момент
-    нажатия кнопки); Target — тот же строковый идентификатор JS-цели.
-    api-metrika.yandex.net — обычный certifi-контекст.
-    """
-    if not METRIKA_COUNTER_ID or not METRIKA_OAUTH_TOKEN or METRIKA_CLIENT is None:
-        return False
-    csv_body = f"ClientId,Target,DateTime\n{cid},{goal},{int(time.time())}\n"
-    url = (
-        "https://api-metrika.yandex.net/management/v1/counter/"
-        f"{METRIKA_COUNTER_ID}/offline_conversions/upload"
-    )
-    try:
-        resp = await METRIKA_CLIENT.post(
-            url,
-            params={"comment": f"leadbot {goal}"},
-            headers={"Authorization": f"OAuth {METRIKA_OAUTH_TOKEN}"},
-            files={"file": ("conversions.csv", csv_body, "text/csv")},
-        )
-        if resp.status_code == 200:
-            upload_id = ((resp.json().get("uploading") or {}).get("id"))
-            log.info(
-                "Офлайн-конверсия %s загружена (cid=%s, uploading_id=%s)",
-                goal, cid, upload_id,
-            )
-            return True
-        log.warning("Офлайн-конверсия %s: HTTP %s %s", goal, resp.status_code, resp.text[:200])
-    except Exception as exc:
-        log.warning("Не удалось загрузить офлайн-конверсию %s: %s", goal, exc)
-    return False
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
 
 async def send_metrika_goal(
     goal: str, cid: str, dedup_key: str, yclid: str = "", offline: bool = False
 ) -> None:
-    """Server-side цель. Fire-and-forget.
-
-    offline=True (квал-кнопки) → Offline Conversions при заданном
-    METRIKA_OAUTH_TOKEN (квалификация случается через часы/дни — MP-окна в
-    12 часов не хватает), фолбэк — MP. offline=False (lead_flushed) → MP.
-    """
-    if not METRIKA_COUNTER_ID:
-        return
-    if (dedup_key, goal) in _sent_conversions:
-        return
-    if not _METRIKA_CID_RE.match(cid or ""):
-        log.info("Цель %s пропущена: нет валидного client_id", goal)
-        return
-
-    ok = (
-        await _offline_upload(goal, cid)
-        if offline and METRIKA_OAUTH_TOKEN
-        else await _mp_collect(goal, cid, yclid)
-    )
-    if ok:
-        _sent_conversions.add((dedup_key, goal))
+    """All bot-originated events use durable offline upload; offline arg kept for callers."""
+    get_conversions().enqueue(dedup_key, goal, cid, yclid)
 
 
 # ─── Доставка карточки в группу (фон, ретраи) ────────────────────────────────
@@ -965,6 +904,9 @@ async def deliver_lead(data: dict) -> None:
 
     for attempt in range(1, DELIVERY_ATTEMPTS + 1):
         try:
+            if data.get('stage') == 'flushed':
+                await send_metrika_goal('lead_flushed', str(data.get('client_id') or ''),
+                    dedup_key=f'lead:{lead_id}', yclid=str(data.get('yclid') or ''), offline=True)
             result = await api.send_message(MAX_CHAT_ID, text, attachments)
             STATS["sent"] = int(STATS["sent"]) + 1  # type: ignore[arg-type]
             STATS["last_sent_at"] = datetime.now(MSK).isoformat(timespec="seconds")
@@ -975,14 +917,6 @@ async def deliver_lead(data: dict) -> None:
                 "Лид доставлен в группу (lead_id=%s, mid=%s, попытка %d/%d)",
                 lead_id, mid or "?", attempt, DELIVERY_ATTEMPTS,
             )
-            # flushed-карточка доставлена → фиксируем воронку «ушёл по таймауту».
-            if data.get("stage") == "flushed":
-                await send_metrika_goal(
-                    "lead_flushed",
-                    str(data.get("client_id") or "").strip(),
-                    dedup_key=f"lead:{lead_id}",
-                    yclid=str(data.get("yclid") or "").strip(),
-                )
             return
         except MaxApiError as exc:
             # Фолбэк: вложения так и не «дозрели» / отвергнуты — шлём без них.
@@ -1238,6 +1172,20 @@ async def handle_callback(update: dict) -> None:
         base = base[: MAX_TEXT_LIMIT - len(footer) - 1] + "…"
     new_text = base + footer
 
+    # Persist the manager's verdict before changing or acknowledging the card.
+    goal = STAGE_GOALS.get(key)
+    if goal:
+        card_text = plain_text or base
+        lead_id = _extract_field(card_text, 'lead_id') or next((lid for lid, known in _lead_cards.items() if known == mid), '')
+        source = 'lead:' + lead_id if lead_id else 'max:' + mid
+        try:
+            await send_metrika_goal(goal, _extract_field(card_text, 'client_id'), source,
+                                   yclid=_extract_field(card_text, 'yclid'), offline=True)
+        except Exception:
+            try: await api.answer_callback(callback_id, notification='Не удалось сохранить статус. Повторите позже.')
+            except Exception: pass
+            return
+
     # Окно редактирования 24 ч: старой карточке отвечаем реплаем.
     msg_ts_ms = message.get("timestamp") or 0
     too_old = bool(msg_ts_ms) and (time.time() - msg_ts_ms / 1000) > EDIT_WINDOW_SECONDS
@@ -1276,18 +1224,6 @@ async def handle_callback(update: dict) -> None:
             break
     if lead_for_peer:
         await notify_peer_status(lead_for_peer, label, user)
-
-    # Server-side цель Метрики: client_id парсим из текста карточки.
-    goal = STAGE_GOALS.get(key)
-    if goal:
-        card_text = plain_text or base
-        await send_metrika_goal(
-            goal,
-            _extract_field(card_text, "client_id"),
-            dedup_key=f"mid:{mid}",
-            yclid=_extract_field(card_text, "yclid"),
-            offline=True,
-        )
 
 
 # ─── Ловля chat_id группы (GET /chats deprecated) ────────────────────────────
@@ -1406,7 +1342,9 @@ async def handle_health(request: web.Request) -> web.Response:
     }
     if not MAX_TOKEN:
         payload["waiting_for"] = "MAX_TOKEN"
-    return web.json_response(payload)
+    payload['conversions'] = get_conversions().stats()
+    payload['ok'] = bool(payload['ok'] and payload['conversions']['ok'])
+    return web.json_response(payload, status=200 if payload['ok'] else 503)
 
 
 # ─── Точка входа ─────────────────────────────────────────────────────────────
@@ -1456,6 +1394,7 @@ async def main() -> None:
 
     # HTTP-приёмник поднимаем ВСЕГДА — даже без токена (/health для Freim Deploy).
     app = web.Application()
+    app.cleanup_ctx.append(conversion_lifecycle)
     app.router.add_post("/notify", handle_notify)
     app.router.add_post("/peer-status", handle_peer_status)
     app.router.add_get("/health", handle_health)

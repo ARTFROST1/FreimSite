@@ -8,7 +8,7 @@ import fcntl
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 
 
 class Retryable(Exception):
