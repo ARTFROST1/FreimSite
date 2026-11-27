@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { offlineCsv, uploadOffline, createOAuthProbe } from '../conversions.mjs';
+import { offlineCsv, uploadOffline, createOAuthObserver } from '../conversions.mjs';
 
 test('offline CSV retains decision time, supports Yclid and never invents revenue', () => {
   assert.equal(offlineCsv({goal:'lead_reached',occurredAt:200000,clientId:'12345678'}),
@@ -21,13 +21,10 @@ test('upload requires OAuth and a full one-row acknowledgement', async () => {
 });
 
 
-test('OAuth watchdog detects revocation with no conversions, stale checks and recovery', async () => {
-  let clock=100000, code=200;
-  const probe=createOAuthProbe({counter:1,token:()=> 'test',now:()=>clock,
-    fetcher:async()=>Response.json({uploadings:[]},{status:code})});
-  await probe.check(); assert.equal(probe.stats().ok,true);
-  code=403; clock+=61000; await probe.check();
-  assert.equal(probe.stats().status,'invalid'); assert.equal(probe.stats().ok,false);
-  code=200; clock+=61000; await probe.check(); assert.equal(probe.stats().ok,true);
-  clock+=181000; assert.equal(probe.stats().ok,false);
+test('OAuth observer uses real results and never expires while idle', () => {
+  let clock=100000;
+  const observer=createOAuthObserver({now:()=>clock});
+  assert.equal(observer.stats().status,'not_checked'); assert.equal(observer.stats().ok,true);
+  observer.record(403); assert.equal(observer.stats().ok,false);
+  observer.record(200); clock+=86400000; assert.equal(observer.stats().ok,true);
 });

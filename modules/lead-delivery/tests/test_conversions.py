@@ -106,11 +106,20 @@ class ConversionTests(unittest.IsolatedAsyncioTestCase):
         self.clock += 1000; await self.q.tick()
         self.assertEqual(sum(method == 'POST' for method, _, _ in self.calls), 1)
 
-    async def test_revoked_oauth_is_unhealthy_even_with_empty_queue_and_recovers(self):
-        async def revoked(method, path, event): return 403, {}
-        self.q.request = revoked; await self.q.tick()
-        self.assertFalse(self.q.stats()['ok'])
-        self.assertEqual(self.q.stats()['oauth']['status'], 'invalid')
-        self.q.request = self.request; self.clock += 61; await self.q.tick()
+    async def test_idle_queue_does_not_probe_or_expire_authorization(self):
+        async def unexpected(*args): raise AssertionError('No network while idle')
+        self.q.request=unexpected
+        await self.q.tick(); self.clock+=86400; await self.q.tick()
         self.assertTrue(self.q.stats()['ok'])
-        self.assertEqual(self.q.stats()['oauth']['status'], 'valid')
+        self.assertEqual(self.q.stats()['oauth']['status'],'not_checked')
+        self.token=''; await self.q.tick()
+        self.assertTrue(self.q.stats()['ok'])
+
+    async def test_bad_oauth_alerts_on_real_work_then_recovers(self):
+        self.enqueue(); self.response=(403,{})
+        await self.q.tick()
+        self.assertFalse(self.q.stats()['ok'])
+        self.assertEqual(self.q.stats()['oauth']['status'],'invalid')
+        self.clock+=301; self.response=(200,{'uploading':{'id':42,'line_quantity':1}})
+        await self.q.tick()
+        self.assertTrue(self.q.stats()['ok'])

@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-VERSION = '1.1.0'
+VERSION = '1.1.1'
 
 
 def conversion_csv(event):
@@ -42,7 +42,7 @@ class ConversionQueue:
         self.running = False
         self.last_tick = None
         self.required = required
-        self.auth = {'status':'checking','checked_at':None,'http':None}
+        self.auth = {'status':'not_checked','checked_at':None,'http':None}
         with self.db() as db:
             db.execute('''CREATE TABLE IF NOT EXISTS offline_events (
                 id TEXT PRIMARY KEY, counter TEXT, goal TEXT, client_id TEXT, yclid TEXT,
@@ -117,13 +117,6 @@ class ConversionQueue:
                 self.auth = {'status':'missing','checked_at':self.now(),'http':None}
                 self.last_tick = self.now()
                 return
-            if self.auth['status']=='missing' or self.auth['checked_at'] is None or self.now()-self.auth['checked_at'] >= 60:
-                code, auth_body = await self.request('GET', 'uploadings?limit=1', {'counter':self.counter})
-                self.auth = {'status':'valid' if code == 200 and isinstance(auth_body.get('uploadings'),list) else 'invalid' if code in (401,403) else 'unavailable',
-                             'checked_at':self.now(),'http':code}
-            if self.auth['status'] != 'valid':
-                self.last_tick = self.now()
-                return
             for _ in range(5):
                 with self.db() as db:
                     db.execute('BEGIN IMMEDIATE')
@@ -135,6 +128,7 @@ class ConversionQueue:
                                ('uploading' if state == 'queued' else state,self.now()+60,int(state=='queued'),event['id']))
                 if state == 'queued':
                     code, body = await self.request('POST', 'upload', event)
+                    self._observe_auth(code)
                     upload = body.get('uploading') or {}
                     if code == 200 and upload.get('id') and upload.get('line_quantity') == 1:
                         self._update(event['id'], 'accepted', str(upload['id']))
@@ -148,20 +142,31 @@ class ConversionQueue:
                         self._update(event['id'], 'uncertain', error='upload_outcome_unknown')
                 elif state == 'accepted':
                     code, body = await self.request('GET', 'uploading/' + event['upload_id'], event)
+                    self._observe_auth(code)
                     status = (body.get('uploading') or {}).get('status')
                     if code == 200 and status == 'PROCESSED':
                         self._update(event['id'], 'processed')
                     elif code == 200 and status == 'LINKAGE_FAILURE':
                         self._update(event['id'], 'failed', error='linkage_failure')
+                    elif code in (401,403):
+                        self._update(event['id'], 'accepted', error='oauth_rejected')
+                    elif code == 200:
+                        self._update(event['id'], 'accepted')
                     # GET failures are safe to retry and preserve the upload receipt.
                 else:
                     code, body = await self.request('GET', 'uploadings?limit=1000', event)
+                    self._observe_auth(code)
                     matches = [u for u in body.get('uploadings', []) if u.get('comment') == 'conversion_' + event['id']]
                     if code == 200 and len(matches) == 1 and matches[0].get('line_quantity') == 1:
                         self._update(event['id'], 'accepted', str(matches[0]['id']))
                     # Never re-POST a timed-out upload, even if not yet visible in list.
             self.last_tick = self.now()
         finally: self.running = False
+
+    def _observe_auth(self, code):
+        # This is the result of a real job operation, never an idle token probe.
+        self.auth = {'status':'valid' if 200 <= code < 300 else 'invalid' if code in (401,403) else 'unavailable',
+                     'checked_at':self.now(),'http':code}
 
     def stats(self):
         try:
@@ -173,12 +178,12 @@ class ConversionQueue:
                             or self.now()-(r['accepted_at'] or r['first_at'] if r['state']=='accepted' else r['first_at']) >= (14400 if r['state']=='accepted' else 300) for r in rows)
             configured = bool(self.counter and self.token())
             auth_age = None if self.auth['checked_at'] is None else self.now()-self.auth['checked_at']
-            auth_ok = self.auth['status']=='valid' and auth_age is not None and auth_age<180
-            return {'version':VERSION,'ok':not attention and (not (self.required or rows) or auth_ok) and (not rows or configured)
+            auth_failed = bool(rows) and self.auth['status']=='invalid'
+            return {'version':VERSION,'ok':not attention and not auth_failed and (not rows or configured)
                     and (not rows or self.last_tick is not None and self.now()-self.last_tick<120),
                     'configured':configured,'states':counts,'pending':pending,
                     'errors':{code:sum(r['error']==code for r in rows) for code in {r['error'] for r in rows if r['error']}},
-                    'oauth':{'status':self.auth['status'],'checked_age_seconds':auth_age,'http':self.auth['http']}}
+                    'oauth':{'mode':'on_demand','status':self.auth['status'],'checked_age_seconds':auth_age,'http':self.auth['http']}}
         except Exception: return {'version':VERSION,'ok':False,'storage_ok':False}
 
     async def worker(self):

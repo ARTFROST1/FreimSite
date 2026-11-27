@@ -126,11 +126,13 @@ OAuth must grant access to the intended counter, read access for monitoring, and
 secret and cannot substitute for OAuth. Credentials are read by adapters at runtime,
 never vendored or persisted in job payloads. Configure each business separately.
 
-Every minute the active worker reads the offline upload list even if no events exist.
-An invalid/revoked token, loss of access or stale validation makes health unhealthy;
-the host returns 503 so its external monitor alerts the owner. Secret values and raw
-API exceptions never appear in health/logs. This detects expiry, not predicts a TTL
-that the provider has not supplied. Network failures are also visible as unavailable.
+Authorization is observed **only during real upload/status/reconciliation operations**.
+There are no idle OAuth probes or token TTL guesses. `oauth.mode=on_demand` and
+`not_checked` means no real operation has run in this process. Old successful results
+are diagnostic history, not a promise that the credential is still valid. With no
+work, expiry cannot be detected in advance. With pending work, rejected/missing OAuth
+makes health unhealthy and the external monitor alerts the owner. Errors survive in
+job state; attempts preserve the original event time.
 
 Job states: queued → uploading → accepted (upload receipt) → processed (provider
 finished). Permanent rejection, absent identifiers and uncertain dispatch require
@@ -141,7 +143,7 @@ re-POSTed. Provider linkage failures remain visible; `PROCESSED` is not a promis
 attribution or an actual sale. Poll age and original queue age are tracked separately.
 
 `conversions.mjs` gives Node hosts the same CSV, receipt validation, retry/uncertain
-classification and OAuth probe. Hosts retain their durable qualification service;
+classification and OAuth response observation. Hosts retain their durable qualification service;
 `uploadId` means accepted, not attributed. `OfflineFailure` must be mapped to the
 host's existing persistent state machine; do not turn uncertainty into an automatic retry.
 
